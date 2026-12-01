@@ -1,0 +1,30 @@
+const express = require('express');
+const helmet = require('helmet');
+const cors = require('cors');
+const { resolveTenant } = require('./middleware/tenant');
+const errorHandler = require('./middleware/error');
+const cfg = require('./config');
+
+function createApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(helmet());
+  app.use(cors({ origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : true, allowedHeaders: ['Content-Type', 'Authorization', 'X-Tenant'] }));
+  app.use(express.json({ limit: '100kb' }));
+  app.get('/api/health', (_req, res) => res.json({ status: 'ok', env: cfg.env }));
+
+  app.use(resolveTenant);
+  const tenants = require('./modules/tenants/routes');
+  const services = require('./modules/services/routes');
+  app.use('/api/auth', require('./modules/auth/routes'));
+  app.use('/api/salons', tenants.pub);
+  app.use('/api/admin', tenants.admin);
+  app.use('/api/public', services.publicRouter);
+  app.use('/api/settings', require('./modules/settings/routes'));
+  app.use('/api/services', services.router);
+  app.use('/api/staff', require('./modules/staff/routes'));
+  app.use('/api', (_req, res) => res.status(404).json({ error: 'Unknown endpoint.' }));
+  app.use(errorHandler);
+  return app;
+}
+module.exports = { createApp };
