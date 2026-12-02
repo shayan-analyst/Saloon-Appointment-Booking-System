@@ -21,3 +21,9 @@ Collected while building so the updated report matches the real system.
 
 ## Test evidence for Chapter 12 (Sprint 2)
 - 35 automated tests pass (auth, lockout, cross-tenant isolation at API and database level, RBAC, price hiding for barbers, plan limits, salon approval flow, settings, staff enrollment, double-booking constraint).
+
+## Sprint 3 (booking core) - deviations and additions
+- Added `tenant_settings.timezone` (default Asia/Karachi); all slot maths run in salon-local minutes.
+- Availability engine, online + walk-in booking, advance hold with expiry, mock payment gateway (`tok_fail` fails), bill/invoice, cancellation refund rules, no-show, status flow, barber 5-minute alert feed (HTTP polling first; Socket.IO planned), in-app and email notifications (nodemailer, JSON transport by default).
+- Walk-in customers get a profile without a password; matched by phone or email.
+- Tests: 63 passing (28 new booking tests).

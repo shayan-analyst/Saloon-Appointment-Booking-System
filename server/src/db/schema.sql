@@ -24,6 +24,7 @@ CREATE TABLE tenant_settings (
   advance_percent   INT NOT NULL DEFAULT 30 CHECK (advance_percent BETWEEN 0 AND 100),
   cancel_window_hrs INT NOT NULL DEFAULT 2 CHECK (cancel_window_hrs >= 0),
   slot_hold_min     INT NOT NULL DEFAULT 10 CHECK (slot_hold_min BETWEEN 1 AND 120),
+  timezone          VARCHAR(40) NOT NULL DEFAULT 'Asia/Karachi',
   no_show_policy    VARCHAR(40) NOT NULL DEFAULT 'advance_kept' CHECK (no_show_policy IN ('advance_kept','advance_refunded','warning_only'))
 );
 

@@ -29,7 +29,7 @@ async function seed({ url = cfg.adminDatabaseUrl, file = FILE } = {}) {
       const t = await q("INSERT INTO tenants(plan_id, salon_name, slug, status) VALUES ($1,$2,$3,'Active') ON CONFLICT (slug) DO NOTHING RETURNING tenant_id", [plans[s.plan], s.salon_name, s.slug]);
       if (!t.rowCount) continue;
       const tid = t.rows[0].tenant_id;
-      await q('INSERT INTO tenant_settings VALUES ($1,$2,$3,$4,$5,$6)', [tid, bool(s.advance_required), s.advance_percent, s.cancel_window_hrs, s.slot_hold_min, s.no_show_policy]);
+      await q('INSERT INTO tenant_settings(tenant_id,advance_required,advance_percent,cancel_window_hrs,slot_hold_min,no_show_policy) VALUES ($1,$2,$3,$4,$5,$6)', [tid, bool(s.advance_required), s.advance_percent, s.cancel_window_hrs, s.slot_hold_min, s.no_show_policy]);
       const hours = data.hours.filter((h) => h.slug === s.slug);
       for (const h of hours) await q('INSERT INTO business_hours(tenant_id,weekday,open_time,close_time,is_closed) VALUES ($1,$2,$3,$4,$5)', [tid, h.weekday, hhmm(h.open_time), hhmm(h.close_time), bool(h.is_closed)]);
       const sid = {};

@@ -23,6 +23,10 @@ function createApp() {
   app.use('/api/settings', require('./modules/settings/routes'));
   app.use('/api/services', services.router);
   app.use('/api/staff', require('./modules/staff/routes'));
+  const bookings = require('./modules/bookings/routes');
+  app.use('/api/bookings', bookings.router);
+  app.use('/api/availability', (req, res, next) => { req.url = '/availability' + (req.url === '/' ? '' : req.url); bookings.router(req, res, next); });
+  app.use('/api/notifications', bookings.notifRouter);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Unknown endpoint.' }));
   app.use(errorHandler);
   return app;
