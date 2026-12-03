@@ -4,7 +4,8 @@
 // connection for the life of the transaction only, so pooled connections never leak it.
 const { Pool } = require('pg');
 const cfg = require('../config');
-const pool = new Pool({ connectionString: cfg.databaseUrl });
+// Serverless: many short-lived instances, so keep each instance's pool small (Neon's pooler does the rest)
+const pool = new Pool({ connectionString: cfg.databaseUrl, max: process.env.VERCEL ? 3 : 10, idleTimeoutMillis: 10_000 });
 
 async function run(ctx, fn) {
   const client = await pool.connect();

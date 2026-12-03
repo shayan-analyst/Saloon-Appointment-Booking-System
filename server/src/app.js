@@ -8,6 +8,7 @@ const cfg = require('./config');
 function createApp() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1); // behind the Vercel/Render proxy: real client IP for rate limiting
   app.use(helmet());
   app.use(cors({ origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : true, allowedHeaders: ['Content-Type', 'Authorization', 'X-Tenant'] }));
   app.use(express.json({ limit: '100kb' }));
@@ -31,4 +32,7 @@ function createApp() {
   app.use(errorHandler);
   return app;
 }
-module.exports = { createApp };
+// Hosting platforms (Vercel) load this file and expect the Express app itself as the export.
+// The factory stays available for tests: require('./app').createApp()
+module.exports = createApp();
+module.exports.createApp = createApp;
