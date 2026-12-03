@@ -32,6 +32,7 @@ async function resolveTenant(req, _res, next) {
 function requireTenant(req, _res, next) {
   const { HttpError } = require('../errors');
   if (!req.tenant) return next(new HttpError(404, 'Salon not found. Check the salon address.'));
+  if (req.tenant.status === 'Removed') return next(new HttpError(404, 'Salon not found. Check the salon address.'));
   if (req.tenant.status === 'Pending') return next(new HttpError(403, 'This salon is waiting for approval.'));
   if (req.tenant.status === 'Suspended') return next(new HttpError(403, 'This salon is suspended. Please contact the platform.'));
   next();

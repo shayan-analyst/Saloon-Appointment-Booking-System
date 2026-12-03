@@ -61,7 +61,7 @@ describe('tenant isolation (NFR-SEC-03, SAS-02)', () => {
     const a = (await c.query("SELECT tenant_id FROM tenants WHERE slug='salon-a'")).rows[0].tenant_id;
     const cust = (await c.query("SELECT user_id FROM users WHERE tenant_id=$1 AND role='Customer' LIMIT 1", [a])).rows[0].user_id;
     const barberB = (await c.query("SELECT u.user_id FROM users u JOIN tenants t USING (tenant_id) WHERE t.slug='salon-b' AND u.role='Barber'")).rows[0].user_id;
-    await expect(c.query("INSERT INTO bookings(tenant_id,customer_id,barber_id,source,start_time,end_time,status) VALUES ($1,$2,$3,'online',now(),now()+interval '30 min','Confirmed')", [a, cust, barberB])).rejects.toThrow(/foreign key/);
+    await expect(c.query("INSERT INTO bookings(tenant_id,branch_id,customer_id,barber_id,source,start_time,end_time,status) VALUES ($1,(SELECT branch_id FROM users WHERE user_id=$3),$2,$3,'online',now(),now()+interval '30 min','Confirmed')", [a, cust, barberB])).rejects.toThrow(/foreign key/);
     await c.end();
   });
   test('double booking of one barber is refused by the database', async () => {
@@ -70,7 +70,7 @@ describe('tenant isolation (NFR-SEC-03, SAS-02)', () => {
     const a = (await c.query("SELECT tenant_id FROM tenants WHERE slug='salon-a'")).rows[0].tenant_id;
     const cust = (await c.query("SELECT user_id FROM users WHERE tenant_id=$1 AND role='Customer' LIMIT 1", [a])).rows[0].user_id;
     const ali_ = (await c.query("SELECT user_id FROM users WHERE tenant_id=$1 AND name='Ali'", [a])).rows[0].user_id;
-    const ins = (s, e, st = 'Confirmed') => c.query("INSERT INTO bookings(tenant_id,customer_id,barber_id,source,start_time,end_time,status) VALUES ($1,$2,$3,'online',$4,$5,$6)", [a, cust, ali_, s, e, st]);
+    const ins = (s, e, st = 'Confirmed') => c.query("INSERT INTO bookings(tenant_id,branch_id,customer_id,barber_id,source,start_time,end_time,status) VALUES ($1,(SELECT branch_id FROM users WHERE user_id=$3),$2,$3,'online',$4,$5,$6)", [a, cust, ali_, s, e, st]);
     await ins('2031-01-05 10:00+00', '2031-01-05 10:30+00');
     await expect(ins('2031-01-05 10:15+00', '2031-01-05 10:45+00')).rejects.toThrow(/bookings_no_overlap/);
     await ins('2031-01-05 10:30+00', '2031-01-05 11:00+00');           // back-to-back is fine

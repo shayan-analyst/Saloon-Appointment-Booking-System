@@ -14,25 +14,34 @@ const policyBody = z.object({
   slot_hold_min: z.number().int().min(1).max(120), no_show_policy: z.enum(['advance_kept', 'advance_refunded', 'warning_only']),
 });
 
-async function load(c, tid) {
+// Opening hours are kept per branch; without a branch the salon's first active branch is used
+async function pickBranch(c, given) {
+  const list = (await c.query('SELECT branch_id, name FROM branches WHERE is_active ORDER BY branch_id')).rows;
+  const b = given ? list.find((x) => x.branch_id === given) : list[0];
+  if (!b) throw notFound('Branch not found.');
+  return { branch: b, branches: list };
+}
+async function load(c, tid, branchGiven) {
   const s = (await c.query('SELECT * FROM tenant_settings WHERE tenant_id=$1', [tid])).rows[0];
-  const h = (await c.query('SELECT weekday, to_char(open_time,\'HH24:MI\') AS open_time, to_char(close_time,\'HH24:MI\') AS close_time, is_closed FROM business_hours WHERE tenant_id=$1 ORDER BY weekday', [tid])).rows;
+  const { branch, branches } = await pickBranch(c, branchGiven);
+  const h = (await c.query('SELECT weekday, to_char(open_time,\'HH24:MI\') AS open_time, to_char(close_time,\'HH24:MI\') AS close_time, is_closed FROM business_hours WHERE branch_id=$1 ORDER BY weekday', [branch.branch_id])).rows;
   const hol = (await c.query("SELECT holiday_id, to_char(holiday_date,'YYYY-MM-DD') AS holiday_date, label FROM holidays WHERE tenant_id=$1 ORDER BY holiday_date", [tid])).rows;
-  return { policies: s, hours: h, holidays: hol };
+  return { policies: s, branch_id: branch.branch_id, branches, hours: h, holidays: hol };
 }
 
 router.use(requireTenant, requireAuth);
 router.get('/', requireRole('Owner', 'Receptionist', 'Barber', 'Customer'), async (req, res, next) => {
-  try { res.json(await req.db((c) => load(c, req.tenantId))); } catch (e) { next(e); }
+  try { res.json(await req.db((c) => load(c, req.tenantId, z.coerce.number().int().optional().parse(req.query.branch_id)))); } catch (e) { next(e); }
 });
 router.put('/', requireRole('Owner'), async (req, res, next) => {
   try {
-    const b = z.object({ policies: policyBody.optional(), hours: hoursBody.optional() }).parse(req.body);
+    const b = z.object({ policies: policyBody.optional(), hours: hoursBody.optional(), branch_id: z.number().int().positive().optional() }).parse(req.body);
     const out = await req.db(async (c) => {
       const tid = req.tenantId;
       if (b.policies) { const p = b.policies; await c.query('UPDATE tenant_settings SET advance_required=$2, advance_percent=$3, cancel_window_hrs=$4, slot_hold_min=$5, no_show_policy=$6 WHERE tenant_id=$1', [tid, p.advance_required, p.advance_percent, p.cancel_window_hrs, p.slot_hold_min, p.no_show_policy]); }
-      if (b.hours) for (const h of b.hours) await c.query('UPDATE business_hours SET open_time=$3, close_time=$4, is_closed=$5 WHERE tenant_id=$1 AND weekday=$2', [tid, h.weekday, h.is_closed ? null : h.open_time, h.is_closed ? null : h.close_time, h.is_closed]);
-      return load(c, tid);
+      const { branch } = await pickBranch(c, b.branch_id);
+      if (b.hours) for (const h of b.hours) await c.query('UPDATE business_hours SET open_time=$3, close_time=$4, is_closed=$5 WHERE branch_id=$1 AND weekday=$2', [branch.branch_id, h.weekday, h.is_closed ? null : h.open_time, h.is_closed ? null : h.close_time, h.is_closed]);
+      return load(c, tid, branch.branch_id);
     });
     res.json(out);
   } catch (e) { next(e); }

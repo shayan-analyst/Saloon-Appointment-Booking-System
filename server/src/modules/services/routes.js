@@ -19,7 +19,8 @@ publicRouter.get('/salon', requireTenant, async (req, res, next) => {
     const { withTenant } = require('../../db/pool');
     const out = await withTenant(req.tenant.id, async (c) => ({
       services: (await c.query('SELECT * FROM services WHERE is_active ORDER BY service_id')).rows.map((r) => toDto(r, 'Customer')),
-      hours: (await c.query("SELECT weekday, to_char(open_time,'HH24:MI') AS open_time, to_char(close_time,'HH24:MI') AS close_time, is_closed FROM business_hours ORDER BY weekday")).rows,
+      branches: (await c.query("SELECT branch_id AS id, name, address, phone FROM branches WHERE is_active ORDER BY branch_id")).rows,
+      hours: (await c.query("SELECT bh.branch_id, bh.weekday, to_char(bh.open_time,'HH24:MI') AS open_time, to_char(bh.close_time,'HH24:MI') AS close_time, bh.is_closed FROM business_hours bh JOIN branches b ON b.branch_id=bh.branch_id AND b.is_active ORDER BY bh.branch_id, bh.weekday")).rows,
     }));
     res.json({ salon: { name: req.tenant.name, slug: req.tenant.slug }, ...out });
   } catch (e) { next(e); }

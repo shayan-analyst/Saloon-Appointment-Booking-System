@@ -14,7 +14,7 @@ CREATE TABLE tenants (
   plan_id     INT NOT NULL REFERENCES saas_plans(plan_id),
   salon_name  VARCHAR(120) NOT NULL,
   slug        VARCHAR(60) NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$'),
-  status      VARCHAR(15) NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending','Active','Suspended')),
+  status      VARCHAR(15) NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending','Active','Suspended','Removed')),
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -28,15 +28,28 @@ CREATE TABLE tenant_settings (
   no_show_policy    VARCHAR(40) NOT NULL DEFAULT 'advance_kept' CHECK (no_show_policy IN ('advance_kept','advance_refunded','warning_only'))
 );
 
+CREATE TABLE branches (
+  branch_id  SERIAL PRIMARY KEY,
+  tenant_id  INT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+  name       VARCHAR(80) NOT NULL,
+  address    VARCHAR(200),
+  phone      VARCHAR(20),
+  is_active  BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (tenant_id, branch_id),
+  UNIQUE (tenant_id, name)
+);
+
 CREATE TABLE business_hours (
   hour_id    SERIAL PRIMARY KEY,
-  tenant_id  INT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+  tenant_id  INT NOT NULL,
+  branch_id  INT NOT NULL,
   weekday    SMALLINT NOT NULL CHECK (weekday BETWEEN 0 AND 6),   -- 0 = Sunday
   open_time  TIME,
   close_time TIME,
   is_closed  BOOLEAN NOT NULL DEFAULT FALSE,
-  UNIQUE (tenant_id, weekday),
-  CHECK (is_closed OR (open_time IS NOT NULL AND close_time IS NOT NULL AND close_time > open_time))
+  UNIQUE (branch_id, weekday),
+  CHECK (is_closed OR (open_time IS NOT NULL AND close_time IS NOT NULL AND close_time > open_time)),
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, branch_id) ON DELETE CASCADE
 );
 
 CREATE TABLE holidays (
@@ -49,7 +62,8 @@ CREATE TABLE holidays (
 
 CREATE TABLE users (
   user_id         SERIAL PRIMARY KEY,
-  tenant_id       INT REFERENCES tenants(tenant_id) ON DELETE CASCADE,  -- NULL for Platform Admin
+  tenant_id       INT REFERENCES tenants(tenant_id) ON DELETE CASCADE,  -- NULL for the Super Owner (platform)
+  branch_id       INT,                                                 -- staff work at one branch; Owner and Customer have none
   role            VARCHAR(15) NOT NULL CHECK (role IN ('Admin','Owner','Receptionist','Barber','Customer')),
   name            VARCHAR(100) NOT NULL,
   email           VARCHAR(120),
@@ -61,10 +75,13 @@ CREATE TABLE users (
   locked_until    TIMESTAMPTZ,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK ((role = 'Admin') = (tenant_id IS NULL)),
-  UNIQUE (tenant_id, user_id)
+  CHECK ((role IN ('Receptionist','Barber')) = (branch_id IS NOT NULL)),
+  UNIQUE (tenant_id, user_id),
+  FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, branch_id)
 );
 CREATE UNIQUE INDEX users_email_uq  ON users (COALESCE(tenant_id, 0), lower(email)) WHERE email IS NOT NULL;
 CREATE UNIQUE INDEX users_phone_uq  ON users (COALESCE(tenant_id, 0), phone);
+CREATE INDEX users_branch_idx ON users (branch_id) WHERE branch_id IS NOT NULL;
 CREATE UNIQUE INDEX users_device_uq ON users (tenant_id, device_user_id) WHERE device_user_id IS NOT NULL;
 
 CREATE TABLE work_schedules (
@@ -156,6 +173,7 @@ CREATE TABLE custom_package_items (
 CREATE TABLE bookings (
   booking_id    SERIAL PRIMARY KEY,
   tenant_id     INT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+  branch_id     INT NOT NULL,
   customer_id   INT NOT NULL,
   barber_id     INT NOT NULL,
   created_by    INT,
@@ -172,6 +190,7 @@ CREATE TABLE bookings (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, booking_id),
   CHECK (end_time > start_time),
+  FOREIGN KEY (tenant_id, branch_id)   REFERENCES branches(tenant_id, branch_id),
   FOREIGN KEY (tenant_id, customer_id) REFERENCES users(tenant_id, user_id),
   FOREIGN KEY (tenant_id, barber_id)   REFERENCES users(tenant_id, user_id),
   FOREIGN KEY (tenant_id, membership_id) REFERENCES customer_memberships(tenant_id, membership_id),
@@ -182,6 +201,7 @@ CREATE TABLE bookings (
 );
 CREATE INDEX bookings_tenant_start_idx ON bookings (tenant_id, start_time);
 CREATE INDEX bookings_barber_start_idx ON bookings (barber_id, start_time);
+CREATE INDEX bookings_branch_start_idx ON bookings (branch_id, start_time);
 
 CREATE TABLE booking_items (
   item_id     SERIAL PRIMARY KEY,

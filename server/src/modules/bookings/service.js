@@ -16,8 +16,8 @@ async function loadServices(c, ids) {
 }
 
 // Finds a barber for [start, start+dur) or explains why not (FR-AVL-02, FR-AVL-03, FR-BKG-04..06)
-async function pickBarber(c, ctx, { barber, date, startMin, dur, serviceIds }) {
-  const eligible = await A.eligibleBarbers(c, serviceIds);
+async function pickBarber(c, ctx, { barber, date, startMin, dur, serviceIds, branchId }) {
+  const eligible = await A.eligibleBarbers(c, serviceIds, branchId);
   const ids = eligible.map((b) => b.id);
   const days = await A.computeDay(c, ctx, date, ids);
   const freeNow = eligible.filter((b) => A.fitsAt(days.get(b.id), startMin, dur));
@@ -33,8 +33,9 @@ async function pickBarber(c, ctx, { barber, date, startMin, dur, serviceIds }) {
   }
   const chosen = eligible.find((b) => b.id === barber);
   if (!chosen) {
-    const exists = (await c.query("SELECT 1 FROM users WHERE user_id=$1 AND role='Barber' AND status='Active'", [barber])).rowCount;
-    throw exists ? conflict('This barber does not offer all the selected services.', { code: 'NO_SKILL', other_barbers: eligible }) : bad('Barber not found.');
+    const row = (await c.query("SELECT branch_id FROM users WHERE user_id=$1 AND role='Barber' AND status='Active'", [barber])).rows[0];
+    if (row && branchId && row.branch_id !== branchId) throw bad('This barber works at a different branch.', { code: 'OTHER_BRANCH' });
+    throw row ? conflict('This barber does not offer all the selected services.', { code: 'NO_SKILL', other_barbers: eligible }) : bad('Barber not found.');
   }
   const day = days.get(barber);
   if (A.fitsAt(day, startMin, dur)) return chosen;
@@ -44,8 +45,8 @@ async function pickBarber(c, ctx, { barber, date, startMin, dur, serviceIds }) {
   throw conflict(msg, { code: reason, booked_ranges: booked, other_barbers: freeNow, alternative_times: altTimes(barber) });
 }
 
-async function earliestStart(c, ctx, { barber, date, dur, serviceIds }) {
-  const eligible = await A.eligibleBarbers(c, serviceIds);
+async function earliestStart(c, ctx, { barber, date, dur, serviceIds, branchId }) {
+  const eligible = await A.eligibleBarbers(c, serviceIds, branchId);
   const ids = barber === 'auto' ? eligible.map((b) => b.id) : [barber];
   const days = await A.computeDay(c, ctx, date, ids);
   const from = date === ctx.today ? Math.ceil(ctx.nowMin / 5) * 5 : 0;
@@ -58,9 +59,9 @@ async function createBooking(c, ctx, tenantId, o) {
   const services = await loadServices(c, o.serviceIds);
   const dur = services.reduce((a, s) => a + s.duration_min, 0);
   const total = round2(services.reduce((a, s) => a + Number(s.price), 0));
-  let startMin = o.time ? A.toMin(o.time) : await earliestStart(c, ctx, { barber: o.barber, date: o.date, dur, serviceIds: services.map((s) => s.service_id) });
+  let startMin = o.time ? A.toMin(o.time) : await earliestStart(c, ctx, { barber: o.barber, date: o.date, dur, serviceIds: services.map((s) => s.service_id), branchId: o.branchId });
   if (o.source === 'online' && startMin % 5) throw bad('Start time must be on a 5-minute mark.');
-  const barber = await pickBarber(c, ctx, { barber: o.barber, date: o.date, startMin, dur, serviceIds: services.map((s) => s.service_id) });
+  const barber = await pickBarber(c, ctx, { barber: o.barber, date: o.date, startMin, dur, serviceIds: services.map((s) => s.service_id), branchId: o.branchId });
 
   const st = ctx.settings, f = ctx.features;
   const advanceOn = !!(f.advance_payment && st.advance_required);
@@ -71,9 +72,9 @@ async function createBooking(c, ctx, tenantId, o) {
     else advance = advanceOn;
   }
   const snapshot = { advance_required: advanceOn, advance_percent: st.advance_percent, cancel_window_hrs: st.cancel_window_hrs, no_show_policy: st.no_show_policy, slot_hold_min: st.slot_hold_min };
-  const ins = await c.query(`INSERT INTO bookings(tenant_id,customer_id,barber_id,created_by,source,assign_mode,start_time,end_time,status,total_amount,hold_expires_at,policy_snapshot)
-    VALUES ($1,$2,$3,$4,$5,$6, ($7::date + $8::time) AT TIME ZONE $9, (($7::date + $8::time) AT TIME ZONE $9) + ($10 || ' minutes')::interval, $11::varchar, $12, CASE WHEN $11::varchar='Pending Payment' THEN now() + ($13 || ' minutes')::interval END, $14) RETURNING booking_id`,
-    [tenantId, o.customerId, barber.id, o.createdBy, o.source, o.barber === 'auto' ? 'auto' : 'manual', o.date, A.fmt(startMin), ctx.tz, String(dur), advance ? 'Pending Payment' : 'Confirmed', total, String(st.slot_hold_min), snapshot]);
+  const ins = await c.query(`INSERT INTO bookings(tenant_id,branch_id,customer_id,barber_id,created_by,source,assign_mode,start_time,end_time,status,total_amount,hold_expires_at,policy_snapshot)
+    VALUES ($1,$15,$2,$3,$4,$5,$6, ($7::date + $8::time) AT TIME ZONE $9, (($7::date + $8::time) AT TIME ZONE $9) + ($10 || ' minutes')::interval, $11::varchar, $12, CASE WHEN $11::varchar='Pending Payment' THEN now() + ($13 || ' minutes')::interval END, $14) RETURNING booking_id`,
+    [tenantId, o.customerId, barber.id, o.createdBy, o.source, o.barber === 'auto' ? 'auto' : 'manual', o.date, A.fmt(startMin), ctx.tz, String(dur), advance ? 'Pending Payment' : 'Confirmed', total, String(st.slot_hold_min), snapshot, barber.branch_id]);
   const id = ins.rows[0].booking_id;
   for (const s of services) await c.query('INSERT INTO booking_items(tenant_id,booking_id,service_id,price) VALUES ($1,$2,$3,$4)', [tenantId, id, s.service_id, s.price]);
   await c.query('INSERT INTO invoices(tenant_id,booking_id,subtotal,discount,total) VALUES ($1,$2,$3,0,$3)', [tenantId, id, total]);

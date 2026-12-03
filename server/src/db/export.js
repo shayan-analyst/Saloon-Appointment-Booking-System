@@ -8,8 +8,9 @@ const { writeWorkbook } = require('./demoData');
 const TABLES = {
   tenants: 'SELECT tenant_id, salon_name, slug, status, plan_id FROM tenants ORDER BY 1',
   tenant_settings: 'SELECT * FROM tenant_settings ORDER BY 1',
-  business_hours: 'SELECT * FROM business_hours ORDER BY tenant_id, weekday',
-  users: 'SELECT user_id, tenant_id, role, name, email, phone, device_user_id, status FROM users ORDER BY 1',
+  branches: 'SELECT * FROM branches ORDER BY 1',
+  business_hours: 'SELECT * FROM business_hours ORDER BY tenant_id, branch_id, weekday',
+  users: 'SELECT user_id, tenant_id, branch_id, role, name, email, phone, device_user_id, status FROM users ORDER BY 1',
   services: 'SELECT * FROM services ORDER BY 1',
   bookings: 'SELECT * FROM bookings ORDER BY 1',
   booking_items: 'SELECT * FROM booking_items ORDER BY 1',

@@ -15,7 +15,7 @@ $$ SELECT t.tenant_id, t.slug, t.salon_name, t.status FROM tenants t WHERE t.slu
 DO $$
 DECLARE t TEXT;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['tenant_settings','business_hours','holidays','users','work_schedules','barber_days_off',
+  FOREACH t IN ARRAY ARRAY['tenant_settings','branches','business_hours','holidays','users','work_schedules','barber_days_off',
     'services','barber_services','membership_plans','customer_memberships','custom_package_items','bookings',
     'booking_items','membership_usage','payments','invoices','notifications','attendance_logs','feedback']
   LOOP

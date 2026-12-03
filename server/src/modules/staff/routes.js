@@ -13,7 +13,7 @@ const day = z.object({ weekday: z.number().int().min(0).max(6), start_time: time
   .refine((d) => (!d.break_start && !d.break_end) || (d.break_start && d.break_end && d.break_end > d.break_start && d.break_start >= d.start_time && d.break_end <= d.end_time), 'Break must sit inside the working shift.');
 const staffBody = z.object({
   role: z.enum(['Receptionist', 'Barber']), name: z.string().trim().min(2).max(100), email: z.string().trim().email().max(120),
-  phone: z.string().trim().min(7).max(20), password: z.string().min(8).max(72), device_user_id: z.string().trim().max(30).optional(),
+  phone: z.string().trim().min(7).max(20), password: z.string().min(8).max(72), device_user_id: z.string().trim().max(30).optional(), branch_id: z.number().int().positive().optional(),
   service_ids: z.array(z.number().int()).optional(), schedule: z.array(day).max(7).optional(),
 });
 
@@ -37,7 +37,13 @@ async function setSchedule(c, tid, barberId, days) {
   await c.query('DELETE FROM work_schedules WHERE barber_id=$1', [barberId]);
   for (const d of days) await c.query('INSERT INTO work_schedules(tenant_id,barber_id,weekday,start_time,end_time,break_start,break_end) VALUES ($1,$2,$3,$4,$5,$6,$7)', [tid, barberId, d.weekday, d.start_time, d.end_time, d.break_start || null, d.break_end || null]);
 }
-const dto = (u, services = [], schedule = []) => ({ id: u.user_id, role: u.role, name: u.name, email: u.email, phone: u.phone, status: u.status, device_user_id: u.device_user_id, service_ids: services, schedule });
+async function branchFor(c, given) {
+  const list = (await c.query('SELECT branch_id FROM branches WHERE is_active ORDER BY branch_id')).rows.map((r) => r.branch_id);
+  if (given) { if (!list.includes(given)) throw bad('Branch not found.'); return given; }
+  if (list.length === 1) return list[0];
+  throw bad('Please choose the branch this person works at.', { code: 'BRANCH_REQUIRED' });
+}
+const dto = (u, services = [], schedule = []) => ({ id: u.user_id, role: u.role, branch_id: u.branch_id, name: u.name, email: u.email, phone: u.phone, status: u.status, device_user_id: u.device_user_id, service_ids: services, schedule });
 async function fullStaff(c, where, params) {
   const users = (await c.query(`SELECT * FROM users WHERE role IN ('Receptionist','Barber') ${where} ORDER BY user_id`, params)).rows;
   const ids = users.map((u) => u.user_id);
@@ -52,7 +58,7 @@ router.use(requireTenant, requireAuth);
 router.get('/barbers', requireRole('Owner', 'Receptionist', 'Customer'), async (req, res, next) => {
   try {
     const list = await req.db((c) => fullStaff(c, "AND role='Barber' AND status='Active'", []));
-    res.json({ barbers: list.map((b) => ({ id: b.id, name: b.name, service_ids: b.service_ids })) });
+    res.json({ barbers: list.map((b) => ({ id: b.id, name: b.name, branch_id: b.branch_id, service_ids: b.service_ids })) });
   } catch (e) { next(e); }
 });
 
@@ -69,7 +75,8 @@ router.post('/', async (req, res, next) => {
       if (b.role === 'Barber') await assertBarberRoom(c, tid);
       const dup = await c.query('SELECT 1 FROM users WHERE lower(email)=lower($1) OR phone=$2', [b.email, b.phone]);
       if (dup.rowCount) throw conflict('Someone with this email or phone already exists.');
-      const u = (await c.query('INSERT INTO users(tenant_id,role,name,email,phone,password_hash,device_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *', [tid, b.role, b.name, b.email, b.phone, hash, b.device_user_id || null])).rows[0];
+      const branchId = await branchFor(c, b.branch_id);
+      const u = (await c.query('INSERT INTO users(tenant_id,branch_id,role,name,email,phone,password_hash,device_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *', [tid, branchId, b.role, b.name, b.email, b.phone, hash, b.device_user_id || null])).rows[0];
       if (b.role === 'Barber') { await setServices(c, tid, u.user_id, b.service_ids || []); await setSchedule(c, tid, u.user_id, b.schedule || []); }
       return (await fullStaff(c, 'AND user_id=$1', [u.user_id]))[0];
     });
@@ -85,12 +92,13 @@ async function mustBeStaff(c, id) {
 router.patch('/:id', async (req, res, next) => {
   try {
     const id = idOf(req);
-    const b = z.object({ name: z.string().trim().min(2).max(100), email: z.string().trim().email().max(120), phone: z.string().trim().min(7).max(20), device_user_id: z.string().trim().max(30).nullable(), status: z.enum(['Active', 'Inactive']) }).partial().parse(req.body);
+    const b = z.object({ name: z.string().trim().min(2).max(100), email: z.string().trim().email().max(120), phone: z.string().trim().min(7).max(20), device_user_id: z.string().trim().max(30).nullable(), status: z.enum(['Active', 'Inactive']), branch_id: z.number().int().positive() }).partial().parse(req.body);
     const out = await req.db(async (c) => {
       const u = await mustBeStaff(c, id);
       if (b.status === 'Active' && u.status !== 'Active' && u.role === 'Barber') await assertBarberRoom(c, req.tenantId);
-      await c.query('UPDATE users SET name=COALESCE($2,name), email=COALESCE($3,email), phone=COALESCE($4,phone), device_user_id=CASE WHEN $5 THEN $6 ELSE device_user_id END, status=COALESCE($7,status) WHERE user_id=$1',
-        [id, b.name, b.email, b.phone, 'device_user_id' in b, b.device_user_id ?? null, b.status]);
+      if (b.branch_id) await branchFor(c, b.branch_id);
+      await c.query('UPDATE users SET branch_id=COALESCE($8,branch_id), name=COALESCE($2,name), email=COALESCE($3,email), phone=COALESCE($4,phone), device_user_id=CASE WHEN $5 THEN $6 ELSE device_user_id END, status=COALESCE($7,status) WHERE user_id=$1',
+        [id, b.name, b.email, b.phone, 'device_user_id' in b, b.device_user_id ?? null, b.status, b.branch_id ?? null]);
       return (await fullStaff(c, 'AND user_id=$1', [id]))[0];
     });
     res.json({ staff: out });

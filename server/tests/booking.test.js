@@ -177,8 +177,8 @@ describe('cancellation policy and no-show (FR-CAN)', () => {
     tid = tid || (await pool.query("SELECT tenant_id FROM resolve_tenant('salon-a')")).rows[0].tenant_id;
     const c = (await pool.query('SELECT user_id FROM users WHERE tenant_id=$1 AND email=$2', [tid, customerEmail])).rows[0].user_id;
     const bid = barbers.Hamza;
-    const b = (await pool.query(`INSERT INTO bookings(tenant_id,customer_id,barber_id,start_time,end_time,status,source,assign_mode,total_amount,policy_snapshot)
-      VALUES ($1,$2,$3, now() + ($4||' minutes')::interval, now() + ($4||' minutes')::interval + interval '30 minutes','Confirmed','online','manual',800,'{"advance_percent":30,"cancel_window_hrs":2,"no_show_policy":"advance_kept"}') RETURNING booking_id`, [tid, c, bid, String(minutesFromNow)])).rows[0].booking_id;
+    const b = (await pool.query(`INSERT INTO bookings(tenant_id,branch_id,customer_id,barber_id,start_time,end_time,status,source,assign_mode,total_amount,policy_snapshot)
+      VALUES ($1,(SELECT branch_id FROM users WHERE user_id=$3),$2,$3, now() + ($4||' minutes')::interval, now() + ($4||' minutes')::interval + interval '30 minutes','Confirmed','online','manual',800,'{"advance_percent":30,"cancel_window_hrs":2,"no_show_policy":"advance_kept"}') RETURNING booking_id`, [tid, c, bid, String(minutesFromNow)])).rows[0].booking_id;
     await pool.query("INSERT INTO booking_items(tenant_id,booking_id,service_id,price) SELECT $1,$2,service_id,price FROM services WHERE tenant_id=$1 AND name='Haircut'", [tid, b]).catch(() => {});
     if (paid) await pool.query("INSERT INTO payments(tenant_id,booking_id,amount,method,type,status) VALUES ($1,$2,$3,'online','advance','Paid')", [tid, b, paid]).catch(() => {});
     return b;
@@ -216,8 +216,8 @@ describe('barber pop-up feed and isolation', () => {
   test('alerts appear only within 5 minutes and carry no prices', async () => {
     const tid = (await pool.query("SELECT tenant_id FROM resolve_tenant('salon-a')")).rows[0].tenant_id;
     const c = (await pool.query('SELECT user_id FROM users WHERE tenant_id=$1 AND email=$2', [tid, 'salon-a.customer.b@example.test'])).rows[0].user_id;
-    await pool.query(`INSERT INTO bookings(tenant_id,customer_id,barber_id,start_time,end_time,status,source,assign_mode,total_amount)
-      VALUES ($1,$2,$3, now() + interval '3 minutes', now() + interval '33 minutes','Confirmed','online','manual',800)`, [tid, c, barbers.Bilal]);
+    await pool.query(`INSERT INTO bookings(tenant_id,branch_id,customer_id,barber_id,start_time,end_time,status,source,assign_mode,total_amount)
+      VALUES ($1,(SELECT branch_id FROM users WHERE user_id=$3),$2,$3, now() + interval '3 minutes', now() + interval '33 minutes','Confirmed','online','manual',800)`, [tid, c, barbers.Bilal]);
     const r = await A('get', '/api/bookings/alerts/upcoming', { token: bilal });
     expect(r.status).toBe(200);
     expect(r.body.alerts.length).toBeGreaterThan(0);

@@ -17,12 +17,21 @@ const barberChoice = z.union([z.literal('auto'), z.number().int().positive()]);
 const idParam = (req) => z.coerce.number().int().positive().parse(req.params.id);
 const STAFF = ['Owner', 'Receptionist'];
 
+// Which branch a request is about: the one given, the receptionist's own, or the only one the salon has
+async function resolveBranch(c, req, given) {
+  const list = (await c.query('SELECT branch_id FROM branches WHERE is_active ORDER BY branch_id')).rows.map((r) => r.branch_id);
+  if (given) { if (!list.includes(given)) throw bad('Branch not found.'); return given; }
+  if (req.user.role === 'Receptionist') return (await c.query('SELECT branch_id FROM users WHERE user_id=$1', [req.user.id])).rows[0].branch_id;
+  if (list.length === 1) return list[0];
+  throw bad('Please choose a branch.', { code: 'BRANCH_REQUIRED' });
+}
+
 router.use(requireTenant, requireAuth);
 
 // Free start times for the chosen services (FR-AVL-01, FR-BKG-03)
 router.get('/availability', requireRole('Customer', ...STAFF), async (req, res, next) => {
   try {
-    const q = z.object({ date, service_ids: z.string().regex(/^\d+(,\d+)*$/), barber_id: z.union([z.literal('auto'), z.coerce.number().int().positive()]).default('auto') }).parse(req.query);
+    const q = z.object({ date, branch_id: z.coerce.number().int().positive().optional(), service_ids: z.string().regex(/^\d+(,\d+)*$/), barber_id: z.union([z.literal('auto'), z.coerce.number().int().positive()]).default('auto') }).parse(req.query);
     const sids = q.service_ids.split(',').map(Number);
     const out = await req.db(async (c) => {
       await A.releaseExpiredHolds(c);
@@ -30,7 +39,8 @@ router.get('/availability', requireRole('Customer', ...STAFF), async (req, res, 
       const svc = (await c.query('SELECT service_id, duration_min FROM services WHERE service_id = ANY($1::int[]) AND is_active', [sids])).rows;
       if (svc.length !== new Set(sids).size) throw bad('One or more services are not available at this salon.');
       const dur = svc.reduce((a, s) => a + s.duration_min, 0);
-      const eligible = await A.eligibleBarbers(c, sids);
+      const branchId = await resolveBranch(c, req, q.branch_id);
+      const eligible = await A.eligibleBarbers(c, sids, branchId);
       const pool = q.barber_id === 'auto' ? eligible : eligible.filter((b) => b.id === q.barber_id);
       const days = await A.computeDay(c, ctx, q.date, pool.map((b) => b.id));
       const reasons = [...new Set(pool.map((b) => days.get(b.id).reason).filter(Boolean))];
@@ -45,10 +55,11 @@ router.get('/availability', requireRole('Customer', ...STAFF), async (req, res, 
 // Online booking by a customer (FR-BKG-01..08)
 router.post('/', requireRole('Customer'), async (req, res, next) => {
   try {
-    const b = z.object({ service_ids: ids, barber_id: barberChoice.default('auto'), date, time, payment_option: z.enum(['advance', 'pay_at_salon']).optional() }).parse(req.body);
+    const b = z.object({ service_ids: ids, branch_id: z.number().int().positive().optional(), barber_id: barberChoice.default('auto'), date, time, payment_option: z.enum(['advance', 'pay_at_salon']).optional() }).parse(req.body);
     const out = await req.db(async (c) => {
       const ctx = await A.salonContext(c);
-      return S.createBooking(c, ctx, req.tenantId, { source: 'online', customerId: req.user.id, createdBy: req.user.id, serviceIds: b.service_ids, barber: b.barber_id, date: b.date, time: b.time, pay: b.payment_option });
+      const branchId = await resolveBranch(c, req, b.branch_id);
+      return S.createBooking(c, ctx, req.tenantId, { source: 'online', branchId, customerId: req.user.id, createdBy: req.user.id, serviceIds: b.service_ids, barber: b.barber_id, date: b.date, time: b.time, pay: b.payment_option });
     });
     flushEmails(req.tenantId);
     res.status(201).json({ booking: toDto(out.booking, 'Customer'), advance_due: out.advance_due });
@@ -60,7 +71,7 @@ router.post('/walk-in', requireRole(...STAFF), async (req, res, next) => {
   try {
     const b = z.object({
       customer: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().min(7).max(20), email: z.string().trim().email().max(120).optional() }),
-      service_ids: ids, barber_id: barberChoice.default('auto'), date: date.optional(), time: time.optional(),
+      service_ids: ids, branch_id: z.number().int().positive().optional(), barber_id: barberChoice.default('auto'), date: date.optional(), time: time.optional(),
       payment: z.object({ method: z.enum(['cash', 'card', 'online']), amount: z.number().positive() }).optional(),
     }).parse(req.body);
     const out = await req.db(async (c) => {
@@ -70,7 +81,8 @@ router.post('/walk-in', requireRole(...STAFF), async (req, res, next) => {
       let cu = (await c.query("SELECT * FROM users WHERE role='Customer' AND (phone=$1 OR ($2::text IS NOT NULL AND lower(email)=lower($2)))", [b.customer.phone, b.customer.email || null])).rows[0];
       if (!cu) cu = (await c.query("INSERT INTO users(tenant_id,role,name,email,phone) VALUES ($1,'Customer',$2,$3,$4) RETURNING *", [tid, b.customer.name, b.customer.email || null, b.customer.phone])).rows[0];
       else if (!cu.email && b.customer.email) await c.query('UPDATE users SET email=$2 WHERE user_id=$1', [cu.user_id, b.customer.email]);
-      const r = await S.createBooking(c, ctx, tid, { source: 'walk_in', customerId: cu.user_id, createdBy: req.user.id, serviceIds: b.service_ids, barber: b.barber_id, date: b.date || ctx.today, time: b.time });
+      const branchId = await resolveBranch(c, req, b.branch_id);
+      const r = await S.createBooking(c, ctx, tid, { source: 'walk_in', branchId, customerId: cu.user_id, createdBy: req.user.id, serviceIds: b.service_ids, barber: b.barber_id, date: b.date || ctx.today, time: b.time });
       if (b.payment) await S.recordPayment(c, tid, r.booking.booking_id, { amount: b.payment.amount, method: b.payment.method, type: b.payment.amount >= Number(r.booking.total_amount) ? 'final' : 'advance' });
       return { ...r, booking: await mustGet(c, r.booking.booking_id) };
     });
@@ -82,14 +94,15 @@ router.post('/walk-in', requireRole(...STAFF), async (req, res, next) => {
 // Lists. Staff see the whole salon for a day, customers their own, barbers their own schedule without prices.
 router.get('/', async (req, res, next) => {
   try {
-    const q = z.object({ date: date.optional(), barber_id: z.coerce.number().int().optional() }).parse(req.query);
+    const q = z.object({ date: date.optional(), barber_id: z.coerce.number().int().optional(), branch_id: z.coerce.number().int().optional() }).parse(req.query);
     const out = await req.db(async (c) => {
       await A.releaseExpiredHolds(c);
       const ctx = await A.salonContext(c);
       const where = [], p = [];
       const day = q.date || ctx.today;
       if (req.user.role === 'Customer') where.push(`b.customer_id=$${p.push(req.user.id)}`);
-      else { where.push(`to_char(b.start_time AT TIME ZONE ts.timezone,'YYYY-MM-DD')=$${p.push(day)}`); if (req.user.role === 'Barber') where.push(`b.barber_id=$${p.push(req.user.id)}`); else if (q.barber_id) where.push(`b.barber_id=$${p.push(q.barber_id)}`); }
+      else { where.push(`to_char(b.start_time AT TIME ZONE ts.timezone,'YYYY-MM-DD')=$${p.push(day)}`); if (req.user.role === 'Barber') where.push(`b.barber_id=$${p.push(req.user.id)}`); else if (q.barber_id) where.push(`b.barber_id=$${p.push(q.barber_id)}`);
+        if (req.user.role === 'Receptionist') where.push(`b.branch_id=(SELECT branch_id FROM users WHERE user_id=$${p.push(req.user.id)})`); else if (q.branch_id) where.push(`b.branch_id=$${p.push(q.branch_id)}`); }
       const rows = (await c.query(`${BOOKING_SQL} WHERE ${where.join(' AND ')} ORDER BY b.start_time`, p)).rows;
       return rows.map((b) => toDto(b, req.user.role));
     });
