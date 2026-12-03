@@ -1,0 +1,24 @@
+# Render blueprint for the GroomSlot API. Secrets are entered in the Render dashboard (sync: false).
+services:
+  - type: web
+    name: groomslot-api
+    runtime: node
+    plan: free
+    buildCommand: cd server && npm ci
+    startCommand: cd server && npm run start:hosted
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL        # Neon POOLED url, user groomslot_app
+        sync: false
+      - key: ADMIN_DATABASE_URL  # Neon DIRECT url (no -pooler), user neondb_owner; used for migrations only
+        sync: false
+      - key: APP_DB_PASSWORD     # password given to the groomslot_app role
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN         # the Vercel URL of the client
+        sync: false
+      - key: SEED_DEMO
+        value: "true"

@@ -12,7 +12,9 @@
     "db:export": "node src/db/export.js",
     "demo:xlsx": "node scripts/make-demo-xlsx.js",
     "db:reset": "node src/db/migrate.js --reset && node src/db/seed.js",
-    "test": "jest --runInBand --forceExit"
+    "test": "jest --runInBand --forceExit",
+    "db:bootstrap": "node src/db/bootstrap.js",
+    "start:hosted": "node src/db/bootstrap.js && node src/server.js"
   },
   "jest": {
     "testEnvironment": "node",
