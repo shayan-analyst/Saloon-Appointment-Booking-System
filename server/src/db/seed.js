@@ -61,10 +61,11 @@ async function seed({ url = cfg.adminDatabaseUrl, file = FILE, password = DEMO_P
         const names = String(b.services).split(',').map((x) => x.trim());
         const items = (await q('SELECT service_id, price, duration_min FROM services WHERE tenant_id=$1 AND name = ANY($2::text[])', [tid, names])).rows;
         const dur = items.reduce((a, x) => a + x.duration_min, 0), total = items.reduce((a, x) => a + Number(x.price), 0);
-        const ins = await q(`INSERT INTO bookings(tenant_id,branch_id,customer_id,barber_id,created_by,source,assign_mode,start_time,end_time,status,total_amount,advance_paid)
+        const ins = await q(`INSERT INTO bookings(tenant_id,branch_id,customer_id,barber_id,created_by,source,assign_mode,start_time,end_time,status,total_amount,advance_paid,policy_snapshot)
           VALUES ($1,$2,$3,$4,$3,$5,'manual',(((now() AT TIME ZONE 'Asia/Karachi')::date + $6::int) + $7::time) AT TIME ZONE 'Asia/Karachi',
-                  (((now() AT TIME ZONE 'Asia/Karachi')::date + $6::int) + $7::time) AT TIME ZONE 'Asia/Karachi' + ($8 || ' minutes')::interval,$9,$10,$11) RETURNING booking_id`,
-          [tid, bar.branch_id, cust.user_id, bar.user_id, b.source, b.day_offset, hhmm(b.start), String(dur), b.status, total, b.status === 'Completed' ? 0 : b.paid]);
+                  (((now() AT TIME ZONE 'Asia/Karachi')::date + $6::int) + $7::time) AT TIME ZONE 'Asia/Karachi' + ($8 || ' minutes')::interval,$9,$10,$11,$12) RETURNING booking_id`,
+          [tid, bar.branch_id, cust.user_id, bar.user_id, b.source, b.day_offset, hhmm(b.start), String(dur), b.status, total, b.status === 'Completed' ? 0 : b.paid,
+           { advance_required: bool(s.advance_required), advance_percent: s.advance_percent, cancel_window_hrs: s.cancel_window_hrs, no_show_policy: s.no_show_policy, slot_hold_min: s.slot_hold_min }]);
         const bid = ins.rows[0].booking_id;
         for (const it of items) await q('INSERT INTO booking_items(tenant_id,booking_id,service_id,price) VALUES ($1,$2,$3,$4)', [tid, bid, it.service_id, it.price]);
         await q('INSERT INTO invoices(tenant_id,booking_id,subtotal,discount,total) VALUES ($1,$2,$3,0,$3)', [tid, bid, total]);
