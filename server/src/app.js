@@ -28,6 +28,7 @@ function createApp() {
   app.use('/api/memberships', require('./modules/memberships/routes'));
   app.use('/api/offers', require('./modules/offers/routes'));
   app.use('/api/customers', require('./modules/customers/routes'));
+  app.use('/api/feedback', require('./modules/feedback/routes'));
   const bookings = require('./modules/bookings/routes');
   app.use('/api/bookings', bookings.router);
   app.use('/api/availability', (req, res, next) => { req.url = '/availability' + (req.url === '/' ? '' : req.url); bookings.router(req, res, next); });

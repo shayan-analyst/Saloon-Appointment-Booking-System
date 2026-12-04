@@ -34,3 +34,5 @@ code { background:#f0f1f4; padding:1px 5px; border-radius:4px; }
 @media (max-width:520px){ .row { flex-direction:column; } .acts { justify-content:flex-start; text-align:left; } }
 .quote { background:#fafbfc; border:1px solid var(--line); border-radius:8px; padding:10px; margin:8px 0; } .row2 { display:flex; justify-content:space-between; gap:12px; padding:2px 0; }
 .ok-card { border-color:#a6d8bb; background:#f3fbf6; } .warn-text { color:#93370d; }
+.stars { display:inline-flex; gap:2px; } .star { background:none; border:0; font-size:1.4rem; color:#c9ced6; cursor:pointer; padding:0 2px; } .star.on { color:#e0a100; }
+.notes { position:absolute; right:16px; top:56px; width:min(380px,92vw); z-index:5; max-height:60vh; overflow:auto; box-shadow:0 8px 24px #0002; } .unread { background:#eef6ff; cursor:pointer; } header { position:relative; flex-wrap:wrap; }

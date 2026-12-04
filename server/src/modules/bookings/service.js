@@ -126,6 +126,32 @@ async function cancelBooking(c, ctx, tenantId, b, actor) {
   return { refund, free_cancellation: free };
 }
 
+// Moves a booking to another day, time or barber (FR-UPD-01). The old slot is released while the new one is checked.
+async function rescheduleBooking(c, ctx, tenantId, b, actor, { date, time, barber }) {
+  const okStatus = actor.role === 'Customer' ? ['Pending Payment', 'Confirmed'] : ['Pending Payment', 'Confirmed', 'Waiting'];
+  if (!okStatus.includes(b.status)) throw conflict(`A booking that is ${b.status} cannot be changed.`);
+  const snap = b.policy_snapshot || {};
+  const hoursLeft = (new Date(b.start_time) - Date.now()) / 3_600_000;
+  if (actor.role === 'Customer' && hoursLeft < (snap.cancel_window_hrs ?? 0)) throw conflict(`Bookings can only be changed up to ${snap.cancel_window_hrs} hours before the start time.`, { code: 'TOO_LATE' });
+  const startMin = A.toMin(time);
+  if (startMin % 5) throw bad('Start time must be on a 5-minute mark.');
+  const serviceIds = b.services.map((x) => x.id);
+  const dur = b.services.reduce((a, x) => a + x.duration_min, 0);
+  const prev = b.status;
+  await c.query("UPDATE bookings SET status='Cancelled' WHERE booking_id=$1", [b.booking_id]); // frees its own slot for the check; rolled back on failure
+  const chosen = await pickBarber(c, ctx, { barber: barber ?? b.barber_id, date, startMin, dur, serviceIds, branchId: barber === 'auto' ? b.branch_id : null });
+  await c.query(`UPDATE bookings SET status=$2, barber_id=$3, branch_id=$4, start_time=($5::date + $6::time) AT TIME ZONE $7,
+      end_time=(($5::date + $6::time) AT TIME ZONE $7) + ($8 || ' minutes')::interval WHERE booking_id=$1`, [b.booking_id, prev, chosen.id, chosen.branch_id, date, A.fmt(startMin), ctx.tz, String(dur)]);
+  const nb = await getBooking(c, b.booking_id);
+  const msg = `Booking #${b.booking_id} moved from ${nice(b)} to ${nice(nb)} with ${nb.barber_name}.`;
+  const email = !!(ctx.features.email_notifications && nb.customer_email);
+  if (nb.customer_has_account || email) await notify(c, tenantId, nb.customer_id, 'booking_changed', msg, { email });
+  await notify(c, tenantId, nb.barber_id, 'booking_changed', `New time: ${nice(nb)} (${nb.customer_name}, ${svcNames(nb)}).`);
+  if (b.barber_id !== nb.barber_id) await notify(c, tenantId, b.barber_id, 'booking_changed', `Booking #${b.booking_id} (${nice(b)}) was moved to another barber.`);
+  for (const id of await staffIds(c)) await notify(c, tenantId, id, 'booking_changed', msg);
+  return nb;
+}
+
 async function markNoShow(c, ctx, tenantId, b) {
   if (!['Confirmed', 'Waiting'].includes(b.status)) throw conflict(`A booking that is ${b.status} cannot be marked as no-show.`);
   if (new Date(b.start_time) > new Date()) throw conflict('The appointment time has not started yet.');
@@ -141,4 +167,4 @@ async function setStatus(c, id, from, to) {
   const r = await c.query('UPDATE bookings SET status=$3 WHERE booking_id=$1 AND status=$2 RETURNING booking_id', [id, from, to]);
   if (!r.rowCount) throw conflict(`This booking must be ${from} first.`);
 }
-module.exports = { loadServices, createBooking, pickBarber, recordPayment, confirmAfterAdvance, cancelBooking, markNoShow, setStatus, announceConfirmed, round2, nice, svcNames };
+module.exports = { loadServices, createBooking, pickBarber, recordPayment, confirmAfterAdvance, cancelBooking, rescheduleBooking, markNoShow, setStatus, announceConfirmed, round2, nice, svcNames };

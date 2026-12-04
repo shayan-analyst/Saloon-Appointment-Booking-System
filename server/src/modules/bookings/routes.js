@@ -228,6 +228,18 @@ router.post('/:id/cancel', requireRole('Customer', ...STAFF), async (req, res, n
     res.json(out);
   } catch (e) { next(e); }
 });
+router.post('/:id/reschedule', requireRole('Customer', ...STAFF), async (req, res, next) => {
+  try {
+    const b = z.object({ date, time, barber_id: barberChoice.optional() }).parse(req.body);
+    const out = await req.db(async (c) => {
+      const cur = await visible(req, c);
+      await S.rescheduleBooking(c, await A.salonContext(c), req.tenantId, cur, req.user, { date: b.date, time: b.time, barber: b.barber_id });
+      return { booking: toDto(await mustGet(c, cur.booking_id), req.user.role) };
+    });
+    flushEmails(req.tenantId);
+    res.json(out);
+  } catch (e) { next(e); }
+});
 router.post('/:id/no-show', requireRole(...STAFF), async (req, res, next) => {
   try {
     const out = await req.db(async (c) => { const b = await mustGet(c, idParam(req)); const r = await S.markNoShow(c, await A.salonContext(c), req.tenantId, b); return { ...r, booking: toDto(await mustGet(c, b.booking_id), req.user.role) }; });

@@ -3,21 +3,23 @@ import { api } from './api.js';
 import { Tabs, rs, DAYS, useAct } from './ui.jsx';
 import { DayDesk } from './Staff.jsx';
 import { PackagesAdmin } from './Packages.jsx';
+import { ScheduleEditor, FeedbackList, Holidays } from './Extras.jsx';
 
 export default function Owner({ slug, session, salon, reloadSalon }) {
   const [tab, setTab] = useState('bookings');
-  return (<><Tabs tabs={[['bookings', 'Bookings'], ['staff', 'Staff'], ['branches', 'Branches'], ['services', 'Services'], ['packages', 'Packages & deals'], ['hours', 'Hours']]} value={tab} onChange={setTab} />
+  return (<><Tabs tabs={[['bookings', 'Bookings'], ['staff', 'Staff'], ['branches', 'Branches'], ['services', 'Services'], ['packages', 'Packages & deals'], ['feedback', 'Feedback'], ['hours', 'Hours']]} value={tab} onChange={setTab} />
     {tab === 'bookings' && <DayDesk slug={slug} session={session} salon={salon} owner />}
     {tab === 'staff' && <StaffTab slug={slug} session={session} salon={salon} />}
     {tab === 'branches' && <Branches slug={slug} session={session} reload={reloadSalon} />}
     {tab === 'services' && <Services slug={slug} session={session} reload={reloadSalon} />}
     {tab === 'packages' && <PackagesAdmin slug={slug} session={session} owner />}
-    {tab === 'hours' && <Hours slug={slug} session={session} salon={salon} />}</>);
+    {tab === 'feedback' && <FeedbackList slug={slug} session={session} />}
+    {tab === 'hours' && <><Hours slug={slug} session={session} salon={salon} /><Holidays opts={{ token: session.token, tenant: slug }} /></>}</>);
 }
 
 function StaffTab({ slug, session, salon }) {
   const opts = { token: session.token, tenant: slug };
-  const [list, setList] = useState([]); const [services, setServices] = useState([]); const [branches, setBranches] = useState([]); const a = useAct();
+  const [sched, setSched] = useState(null); const [list, setList] = useState([]); const [services, setServices] = useState([]); const [branches, setBranches] = useState([]); const a = useAct();
   const [f, setF] = useState({ role: 'Barber', name: '', email: '', phone: '', password: '@12345678', branch_id: '', service_ids: [] });
   const load = () => api('/api/staff', opts).then((r) => setList(r.staff)).catch((e) => a.run(async () => { throw e; }));
   useEffect(() => { load(); api('/api/services', opts).then((r) => setServices(r.services)); api('/api/branches', opts).then((r) => setBranches(r.branches.filter((b) => b.is_active))); }, []); // eslint-disable-line
@@ -39,7 +41,8 @@ function StaffTab({ slug, session, salon }) {
       {a.node}<button className="primary" disabled={a.busy}>Add</button></form>
     <div className="card"><h2>Team</h2>
       <ul className="plain">{list.map((s) => (<li className="row" key={s.id}><span><b>{s.name}</b> <small>{s.role}{s.branch_id ? ` | ${(branches.find((b) => b.id === s.branch_id) || {}).name || ''}` : ''} | {s.status}</small><br /><small>{s.email}</small></span>
-        {s.status === 'Active' && <button className="link" onClick={() => out(s.id)}>Remove</button>}</li>))}</ul></div></>);
+        <span className="acts">{s.status === 'Active' && s.role === 'Barber' && <button className="link" onClick={() => setSched(sched === s.id ? null : s.id)}>Schedule</button>}{s.status === 'Active' && <button className="link" onClick={() => out(s.id)}>Remove</button>}</span></li>))}</ul>
+      {sched && <ScheduleEditor key={sched} s={list.find((x) => x.id === sched)} opts={opts} done={load} />}</div></>);
 }
 
 function Branches({ slug, session, reload }) {

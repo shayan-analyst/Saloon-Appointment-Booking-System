@@ -7,6 +7,7 @@ import Platform from './Platform.jsx';
 import { DayDesk, BarberDesk } from './Staff.jsx';
 import { PackagesAdmin } from './Packages.jsx';
 import { Tabs } from './ui.jsx';
+import { Notifications, RegisterSalon, FeedbackList } from './Extras.jsx';
 
 const ROLE_LABEL = { Admin: 'Super Owner', Owner: 'Owner', Receptionist: 'Receptionist', Barber: 'Barber', Customer: 'Customer' };
 
@@ -30,6 +31,7 @@ export default function App() {
       <header>
         <h1 onClick={home} style={{ cursor: 'pointer' }}>GroomSlot</h1>
         <span className="salon">{platform ? 'Platform' : salon?.salon.name}</span>
+        {session && slug && !platform && <Notifications slug={slug} session={session} />}
         {session && <button className="link" onClick={logout}>{ROLE_LABEL[session.user.role]}: {session.user.name} - log out</button>}
       </header>
       {!API_URL && <div className="card warn"><b>Backend not connected.</b> Set <code>VITE_API_URL</code> in the hosting settings and redeploy.</div>}
@@ -59,11 +61,12 @@ function Role({ slug, salon, session, reload }) {
 
 function Reception({ slug, salon, session }) {
   const [t, setT] = useState('day');
-  return (<><Tabs tabs={[['day', 'Bookings'], ['pk', 'Packages']]} value={t} onChange={setT} />{t === 'day' ? <DayDesk slug={slug} session={session} salon={salon} /> : <PackagesAdmin slug={slug} session={session} />}</>);
+  return (<><Tabs tabs={[['day', 'Bookings'], ['pk', 'Packages'], ['fb', 'Feedback']]} value={t} onChange={setT} />{t === 'day' && <DayDesk slug={slug} session={session} salon={salon} />}{t === 'pk' && <PackagesAdmin slug={slug} session={session} />}{t === 'fb' && <FeedbackList slug={slug} session={session} />}</>);
 }
 
 function Picker({ onPick, onPlatform }) {
-  const [v, setV] = useState('');
+  const [v, setV] = useState(''); const [reg, setReg] = useState(false);
+  if (reg) return <RegisterSalon onBack={() => setReg(false)} />;
   return (<>
     <form className="card" onSubmit={(e) => { e.preventDefault(); if (v.trim()) onPick(v.trim().toLowerCase()); }}>
       <h2>Find your salon</h2>
@@ -71,7 +74,7 @@ function Picker({ onPick, onPlatform }) {
       <label>Salon code<input value={v} onChange={(e) => setV(e.target.value)} placeholder="e.g. groomslots" /></label>
       <button className="primary">Continue</button>
     </form>
-    <p className="muted">Application owner? <button className="link" onClick={onPlatform}>Super Owner login</button></p></>);
+    <p className="muted">Own a salon? <button className="link" onClick={() => setReg(true)}>Register it on GroomSlot</button> | Application owner? <button className="link" onClick={onPlatform}>Super Owner login</button></p></>);
 }
 
 function Menu({ salon }) {

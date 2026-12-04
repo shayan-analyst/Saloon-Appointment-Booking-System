@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { Tabs, today, rs, DAYS, useAct } from './ui.jsx';
 import { Deals } from './Packages.jsx';
+import { Reschedule, Rate } from './Extras.jsx';
 
 export default function Customer({ slug, salon, session }) {
   const [tab, setTab] = useState('book');
@@ -67,17 +68,22 @@ function Book({ slug, salon, session, onDone }) {
 }
 
 function Mine({ slug, session }) {
-  const [rows, setRows] = useState(null); const a = useAct();
+  const [rows, setRows] = useState(null); const [rated, setRated] = useState([]); const [open, setOpen] = useState(null); const a = useAct();
   const opts = { token: session.token, tenant: slug };
-  const refresh = () => api('/api/bookings', opts).then((r) => setRows(r.bookings)).catch((e) => a.run(async () => { throw e; }));
+  const refresh = () => { setOpen(null); api('/api/bookings', opts).then((r) => setRows(r.bookings)).catch((e) => a.run(async () => { throw e; })); api('/api/feedback/mine', opts).then((r) => setRated(r.rated)).catch(() => {}); };
   useEffect(() => { refresh(); }, []); // eslint-disable-line
   const cancel = (id) => a.run(async () => { await api(`/api/bookings/${id}/cancel`, { method: 'POST', ...opts }); refresh(); });
   return (
     <div className="card"><h2>My bookings</h2>{a.node}
       {rows && !rows.length && <p className="muted">No bookings yet.</p>}
       <ul className="plain">{(rows || []).map((b) => (
-        <li className="row" key={b.id}><span>{b.date} {b.start} with {b.barber.name}<br /><small>{b.branch?.name} | {b.services.map((s) => s.name).join(', ')} | {b.status}{b.balance ? ` | balance ${rs(b.balance)}` : ''}</small></span>
-          {['Pending Payment', 'Confirmed'].includes(b.status) && <button className="link" onClick={() => cancel(b.id)}>Cancel</button>}</li>))}</ul>
+        <li key={b.id}><div className="row"><span>{b.date} {b.start} with {b.barber.name}<br /><small>{b.branch?.name} | {b.services.map((s) => s.name).join(', ')} | {b.status} | {rs(b.total_amount)}{b.balance ? ` (balance ${rs(b.balance)})` : ''}</small></span>
+          <span className="acts">
+            {['Pending Payment', 'Confirmed'].includes(b.status) && <button className="link" onClick={() => setOpen(open === `m${b.id}` ? null : `m${b.id}`)}>Change time</button>}
+            {['Pending Payment', 'Confirmed'].includes(b.status) && <button className="link" onClick={() => cancel(b.id)}>Cancel</button>}
+            {b.status === 'Completed' && !rated.includes(b.id) && <button className="link" onClick={() => setOpen(open === `r${b.id}` ? null : `r${b.id}`)}>Rate visit</button>}
+            {b.status === 'Completed' && rated.includes(b.id) && <small className="muted">Rated</small>}</span></div>
+          {open === `m${b.id}` && <Reschedule b={b} opts={opts} done={refresh} />}{open === `r${b.id}` && <Rate b={b} opts={opts} done={refresh} />}</li>))}</ul>
     </div>
   );
 }
