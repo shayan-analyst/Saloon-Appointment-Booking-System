@@ -27,3 +27,13 @@ Collected while building so the updated report matches the real system.
 - Availability engine, online + walk-in booking, advance hold with expiry, mock payment gateway (`tok_fail` fails), bill/invoice, cancellation refund rules, no-show, status flow, barber 5-minute alert feed (HTTP polling first; Socket.IO planned), in-app and email notifications (nodemailer, JSON transport by default).
 - Walk-in customers get a profile without a password; matched by phone or email.
 - Tests: 63 passing (28 new booking tests).
+
+## Sprint 4 - branches, Super Owner, full frontend (deviations and additions)
+- New table `branches` (a salon can have several outlets). `business_hours` is now per branch; `users.branch_id` is set for Receptionist and Barber only (CHECK constraint); `bookings.branch_id` records where the booking happens (snapshot of the barber's branch). Services, policies, holidays and customers stay salon-wide. Add this table to the Chapter 8 ER diagram and table list.
+- Roles now shown as: Super Owner (stored as role `Admin`, `tenant_id` NULL, separate login `/api/auth/admin/login`), Owner (one per salon), Receptionist (one branch), Barber (one branch), Customer.
+- Super Owner can add a salon with its owner login (`POST /api/admin/salons`), remove it (soft delete, status `Removed`, nobody can log in), suspend/reactivate/approve, and view the platform dashboard (`GET /api/admin/stats`: salons, branches, staff, customers, bookings, revenue, subscription income).
+- Owner adds and removes (deactivates) receptionists and barbers from the app, and manages branches, services and per-branch opening hours.
+- Demo data (Excel driven): salon `xypex-studio` (one branch) and `groomslots` (two branches), logins `@xypexstudio.com` / `@groomslots.com`, Super Owner `superowner@groomslots.com`, every demo password `@12345678`.
+- Frontend (React + Vite) has screens for all five roles; backend and frontend deployed on Vercel, database on Neon (a Render blueprint is kept as an alternative).
+- Before this restructure the live database held earlier test data; it was kept untouched in the schema `legacy_20261203`.
+- Tests: 77 passing (branch rules, branch isolation, Super Owner endpoints added).
