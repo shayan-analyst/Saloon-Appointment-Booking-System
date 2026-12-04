@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { Tabs, today, rs, DAYS, useAct } from './ui.jsx';
+import { Deals } from './Packages.jsx';
 
 export default function Customer({ slug, salon, session }) {
   const [tab, setTab] = useState('book');
-  return (<><Tabs tabs={[['book', 'Book'], ['mine', 'My bookings']]} value={tab} onChange={setTab} />
-    {tab === 'book' ? <Book slug={slug} salon={salon} session={session} onDone={() => setTab('mine')} /> : <Mine slug={slug} session={session} />}</>);
+  return (<><Tabs tabs={[['book', 'Book'], ['deals', 'Packages & deals'], ['mine', 'My bookings']]} value={tab} onChange={setTab} />
+    {tab === 'book' && <Book slug={slug} salon={salon} session={session} onDone={() => setTab('mine')} />}
+    {tab === 'deals' && <Deals slug={slug} salon={salon} session={session} />}
+    {tab === 'mine' && <Mine slug={slug} session={session} />}</>);
 }
 
 function Book({ slug, salon, session, onDone }) {
@@ -13,9 +16,8 @@ function Book({ slug, salon, session, onDone }) {
   const [branch, setBranch] = useState(branches.length === 1 ? branches[0].id : '');
   const [picked, setPicked] = useState([]); const [date, setDate] = useState(today());
   const [slots, setSlots] = useState(null); const [time, setTime] = useState(''); const [barber, setBarber] = useState('auto');
-  const [conflict, setConflict] = useState(null); const a = useAct();
+  const [conflict, setConflict] = useState(null); const [code, setCode] = useState(''); const [quote, setQuote] = useState(null); const a = useAct();
   const opts = { token: session.token, tenant: slug };
-  const total = salon.services.filter((s) => picked.includes(s.id)).reduce((x, s) => x + s.price, 0);
 
   useEffect(() => {
     setSlots(null); setTime(''); a.clear();
@@ -23,12 +25,13 @@ function Book({ slug, salon, session, onDone }) {
     api(`/api/availability?date=${date}&branch_id=${branch}&service_ids=${picked.join(',')}&barber_id=${barber}`, opts).then(setSlots).catch((e) => a.run(async () => { throw e; }));
   }, [picked, date, barber, branch]); // eslint-disable-line
   useEffect(() => { setBarber('auto'); }, [branch]);
+  useEffect(() => { setQuote(null); if (!picked.length) return; api('/api/bookings/quote', { method: 'POST', ...opts, body: { service_ids: picked, offer_code: code || undefined } }).then(setQuote).catch((e) => setQuote({ error: e.message })); }, [picked, code]); // eslint-disable-line
 
   const barbers = slots ? [...new Map(slots.slots.flatMap((s) => s.barbers).map((b) => [b.id, b])).values()] : [];
   const submit = () => a.run(async () => {
     setConflict(null);
     try {
-      const r = await api('/api/bookings', { method: 'POST', ...opts, body: { service_ids: picked, branch_id: Number(branch), date, time, barber_id: barber === 'auto' ? 'auto' : Number(barber) } });
+      const r = await api('/api/bookings', { method: 'POST', ...opts, body: { service_ids: picked, branch_id: Number(branch), date, time, barber_id: barber === 'auto' ? 'auto' : Number(barber), offer_code: code || undefined } });
       if (r.booking.status === 'Pending Payment') await api(`/api/bookings/${r.booking.id}/pay-advance`, { method: 'POST', ...opts, body: {} });
       onDone();
     } catch (e) { if (e.status === 409) setConflict(e.data); throw e; }
@@ -44,7 +47,12 @@ function Book({ slug, salon, session, onDone }) {
       {branch && hours.length > 0 && <small className="muted">Hours: {hours.map((h) => `${DAYS[h.weekday]} ${h.is_closed ? 'closed' : `${h.open_time}-${h.close_time}`}`).join(' | ')}</small>}
       <div className="chips">{salon.services.map((s) => (
         <button key={s.id} type="button" className={picked.includes(s.id) ? 'chip on' : 'chip'} onClick={() => setPicked((p) => (p.includes(s.id) ? p.filter((x) => x !== s.id) : [...p, s.id]))}>{s.name} - {rs(s.price)}</button>))}</div>
-      {picked.length > 0 && <p><b>Total {rs(total)}</b></p>}
+      {picked.length > 0 && <label>Offer code (optional)<input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="e.g. WELCOME200" /></label>}
+      {quote && !quote.error && <div className="quote">
+        {quote.lines.map((l) => <div className="row2" key={l.service_id}><span>{l.name}</span><span>{l.covered ? <b>covered by package</b> : rs(l.price)}</span></div>)}
+        {quote.discount > 0 && <div className="row2"><span>{quote.kind === 'membership' ? `${quote.membership.tier} package` : `Deal: ${quote.offer.title}`}</span><span>- {rs(quote.discount)}</span></div>}
+        <div className="row2"><b>Total</b><b>{rs(quote.total)}</b></div>{quote.note && <small className="muted">{quote.note}</small>}</div>}
+      {quote?.error && <p className="err">{quote.error}</p>}
       <label>Date<input type="date" min={today()} value={date} onChange={(e) => setDate(e.target.value)} /></label>
       {slots && (<>
         <label>Barber<select value={barber} onChange={(e) => setBarber(e.target.value)}><option value="auto">Any available barber</option>{barbers.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>

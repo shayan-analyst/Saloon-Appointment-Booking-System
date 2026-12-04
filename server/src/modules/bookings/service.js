@@ -3,6 +3,7 @@ const { bad, conflict, forbidden } = require('../../errors');
 const A = require('./availability');
 const { notify, staffIds } = require('../notifications/service');
 const { getBooking } = require('./queries');
+const P = require('./pricing');
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const nice = (b) => `${b.local_date} ${b.local_start}-${b.local_end}`;
@@ -58,29 +59,32 @@ async function createBooking(c, ctx, tenantId, o) {
   await A.releaseExpiredHolds(c);
   const services = await loadServices(c, o.serviceIds);
   const dur = services.reduce((a, s) => a + s.duration_min, 0);
-  const total = round2(services.reduce((a, s) => a + Number(s.price), 0));
   let startMin = o.time ? A.toMin(o.time) : await earliestStart(c, ctx, { barber: o.barber, date: o.date, dur, serviceIds: services.map((s) => s.service_id), branchId: o.branchId });
   if (o.source === 'online' && startMin % 5) throw bad('Start time must be on a 5-minute mark.');
   const barber = await pickBarber(c, ctx, { barber: o.barber, date: o.date, startMin, dur, serviceIds: services.map((s) => s.service_id), branchId: o.branchId });
 
+  const pr = await P.priceBooking(c, ctx, { customerId: o.customerId, services, offerCode: o.offerCode, lock: true });
+  const total = pr.total;
   const st = ctx.settings, f = ctx.features;
-  const advanceOn = !!(f.advance_payment && st.advance_required);
+  const advanceOn = !!(f.advance_payment && st.advance_required) && !(pr.membership?.no_advance) && total > 0;
   let advance = false;
   if (o.source === 'online') {
     if (o.pay === 'advance') { if (!f.advance_payment) throw bad('This salon does not take advance payments.'); advance = true; }
     else if (o.pay === 'pay_at_salon') { if (advanceOn) throw bad(`This salon needs a ${st.advance_percent}% advance to confirm online bookings.`, { code: 'ADVANCE_REQUIRED' }); }
     else advance = advanceOn;
   }
+  if (total === 0) advance = false;
   const snapshot = { advance_required: advanceOn, advance_percent: st.advance_percent, cancel_window_hrs: st.cancel_window_hrs, no_show_policy: st.no_show_policy, slot_hold_min: st.slot_hold_min };
-  const ins = await c.query(`INSERT INTO bookings(tenant_id,branch_id,customer_id,barber_id,created_by,source,assign_mode,start_time,end_time,status,total_amount,hold_expires_at,policy_snapshot)
-    VALUES ($1,$15,$2,$3,$4,$5,$6, ($7::date + $8::time) AT TIME ZONE $9, (($7::date + $8::time) AT TIME ZONE $9) + ($10 || ' minutes')::interval, $11::varchar, $12, CASE WHEN $11::varchar='Pending Payment' THEN now() + ($13 || ' minutes')::interval END, $14) RETURNING booking_id`,
-    [tenantId, o.customerId, barber.id, o.createdBy, o.source, o.barber === 'auto' ? 'auto' : 'manual', o.date, A.fmt(startMin), ctx.tz, String(dur), advance ? 'Pending Payment' : 'Confirmed', total, String(st.slot_hold_min), snapshot, barber.branch_id]);
+  const ins = await c.query(`INSERT INTO bookings(tenant_id,branch_id,customer_id,barber_id,created_by,source,assign_mode,start_time,end_time,status,total_amount,hold_expires_at,policy_snapshot,membership_id,offer_id)
+    VALUES ($1,$15,$2,$3,$4,$5,$6, ($7::date + $8::time) AT TIME ZONE $9, (($7::date + $8::time) AT TIME ZONE $9) + ($10 || ' minutes')::interval, $11::varchar, $12, CASE WHEN $11::varchar='Pending Payment' THEN now() + ($13 || ' minutes')::interval END, $14, $16, $17) RETURNING booking_id`,
+    [tenantId, o.customerId, barber.id, o.createdBy, o.source, o.barber === 'auto' ? 'auto' : 'manual', o.date, A.fmt(startMin), ctx.tz, String(dur), advance ? 'Pending Payment' : 'Confirmed', total, String(st.slot_hold_min), snapshot, barber.branch_id, pr.membership?.id ?? null, pr.offer?.id ?? null]);
   const id = ins.rows[0].booking_id;
-  for (const s of services) await c.query('INSERT INTO booking_items(tenant_id,booking_id,service_id,price) VALUES ($1,$2,$3,$4)', [tenantId, id, s.service_id, s.price]);
-  await c.query('INSERT INTO invoices(tenant_id,booking_id,subtotal,discount,total) VALUES ($1,$2,$3,0,$3)', [tenantId, id, total]);
+  for (const l of pr.lines) await c.query('INSERT INTO booking_items(tenant_id,booking_id,service_id,price,covered_by_package) VALUES ($1,$2,$3,$4,$5)', [tenantId, id, l.service_id, l.price, l.covered]);
+  await c.query('INSERT INTO invoices(tenant_id,booking_id,subtotal,discount,total) VALUES ($1,$2,$3,$4,$5)', [tenantId, id, pr.subtotal, pr.discount, total]);
+  await P.consume(c, tenantId, id, pr);
   const b = await getBooking(c, id);
   if (!advance) await announceConfirmed(c, tenantId, ctx, b);
-  return { booking: b, advance_due: advance ? round2(total * st.advance_percent / 100) : 0 };
+  return { booking: b, pricing: { subtotal: pr.subtotal, discount: pr.discount, total, kind: pr.kind, note: pr.note }, advance_due: advance ? round2(total * st.advance_percent / 100) : 0 };
 }
 
 // FR-NTF-01, 02: customer confirmation (email) and barber notice (services only)
@@ -113,6 +117,7 @@ async function cancelBooking(c, ctx, tenantId, b, actor) {
   const refund = paid > 0 && (free || snap.no_show_policy !== 'advance_kept') ? paid : 0;
   if (refund > 0) { await recordPayment(c, tenantId, b.booking_id, { amount: refund, method: 'online', type: 'refund', reference: 'refund-on-cancel' }); await c.query('UPDATE bookings SET advance_paid=0 WHERE booking_id=$1', [b.booking_id]); }
   await c.query("UPDATE bookings SET status='Cancelled', hold_expires_at=NULL WHERE booking_id=$1", [b.booking_id]);
+  await P.restoreUse(c, b.booking_id);
   const msg = `Booking #${b.booking_id} (${nice(b)}) was cancelled.${refund ? ` Refund: Rs ${refund}.` : paid ? ' The advance is kept as per the salon policy.' : ''}`;
   const email = !!(ctx.features.email_notifications && b.customer_email);
   if (b.customer_has_account || email) await notify(c, tenantId, b.customer_id, 'booking_cancelled', msg, { email });
@@ -136,4 +141,4 @@ async function setStatus(c, id, from, to) {
   const r = await c.query('UPDATE bookings SET status=$3 WHERE booking_id=$1 AND status=$2 RETURNING booking_id', [id, from, to]);
   if (!r.rowCount) throw conflict(`This booking must be ${from} first.`);
 }
-module.exports = { createBooking, pickBarber, recordPayment, confirmAfterAdvance, cancelBooking, markNoShow, setStatus, announceConfirmed, round2, nice, svcNames };
+module.exports = { loadServices, createBooking, pickBarber, recordPayment, confirmAfterAdvance, cancelBooking, markNoShow, setStatus, announceConfirmed, round2, nice, svcNames };

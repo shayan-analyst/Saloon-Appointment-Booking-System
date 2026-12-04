@@ -9,7 +9,7 @@ const DEMO_PASSWORD = process.env.DEMO_PASSWORD || '@12345678';
 const hhmm = (v) => (v == null ? null : String(v).slice(0, 5));
 const bool = (v) => v === true || String(v).toUpperCase() === 'TRUE';
 
-async function seed({ url = cfg.adminDatabaseUrl, file = FILE, password = DEMO_PASSWORD } = {}) {
+async function seed({ url = cfg.adminDatabaseUrl, file = FILE, password = DEMO_PASSWORD, extras = true } = {}) {
   const data = await readWorkbook(file);
   const c = new Client({ connectionString: url });
   await c.connect();
@@ -53,6 +53,23 @@ async function seed({ url = cfg.adminDatabaseUrl, file = FILE, password = DEMO_P
           [tid, uid, h.weekday, hhmm(h.open_time), hhmm(h.close_time), hhmm(m.break_start), hhmm(m.break_end)]);
       }
       for (const cu of data.customers.filter((x) => x.slug === s.slug)) await q("INSERT INTO users(tenant_id,role,name,email,phone,password_hash) VALUES ($1,'Customer',$2,$3,$4,$5)", [tid, cu.name, cu.email, cu.phone, hash]);
+
+      // packages, offers and one active member (the salon's own deals)
+      await q("UPDATE services SET is_standard = lower(name) IN ('haircut','beard trim') WHERE tenant_id=$1", [tid]);
+      const feat = (await q('SELECT features FROM saas_plans WHERE plan_id=$1', [plans[s.plan]])).rows[0].features || {};
+      if (feat.memberships) {
+        await require('../modules/memberships/plans').seedPlans({ query: q }, tid);
+        if (extras) {
+          const tier = s.slug === 'groomslots' ? 'Gold' : 'Silver';
+          const pl = (await q("SELECT * FROM membership_plans WHERE tenant_id=$1 AND tier=$2 AND billing_cycle='monthly'", [tid, tier])).rows[0];
+          const cu1 = (await q("SELECT user_id FROM users WHERE tenant_id=$1 AND role='Customer' ORDER BY user_id LIMIT 1", [tid])).rows[0];
+          await q("INSERT INTO customer_memberships(tenant_id,customer_id,plan_id,start_date,end_date,visits_left,discount_percent,price_paid) VALUES ($1,$2,$3,(now() AT TIME ZONE 'Asia/Karachi')::date,(now() AT TIME ZONE 'Asia/Karachi')::date + 29,$4,$5,$6)", [tid, cu1.user_id, pl.plan_id, pl.visits_included, pl.discount_percent, pl.price]);
+        }
+      }
+      if (extras) {
+        await q("INSERT INTO offers(tenant_id,title,description,code,discount_type,value,min_amount,valid_from,valid_to) VALUES ($1,'Weekday 10% off','Automatic 10% off any booking',NULL,'percent',10,0,(now() AT TIME ZONE 'Asia/Karachi')::date,(now() AT TIME ZONE 'Asia/Karachi')::date + 365)", [tid]);
+        await q("INSERT INTO offers(tenant_id,title,description,code,discount_type,value,min_amount,valid_from,valid_to) VALUES ($1,'Welcome Rs 200 off','Use code WELCOME200 on bookings above Rs 1,000','WELCOME200','flat',200,1000,(now() AT TIME ZONE 'Asia/Karachi')::date,(now() AT TIME ZONE 'Asia/Karachi')::date + 365)", [tid]);
+      }
 
       // sample bookings (optional sheet)
       for (const b of (data.bookings || []).filter((x) => x.slug === s.slug)) {

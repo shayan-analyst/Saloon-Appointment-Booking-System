@@ -17,7 +17,8 @@ function subtract(free, [bs, be]) {
 
 // Releases unpaid holds that ran out (FR-AVL-05)
 async function releaseExpiredHolds(c) {
-  await c.query("UPDATE bookings SET status='Cancelled', hold_expires_at=NULL WHERE status='Pending Payment' AND hold_expires_at <= now()");
+  const r = await c.query("UPDATE bookings SET status='Cancelled', hold_expires_at=NULL WHERE status='Pending Payment' AND hold_expires_at <= now() RETURNING booking_id");
+  for (const x of r.rows) await require('./pricing').restoreUse(c, x.booking_id);
 }
 async function salonContext(c) {
   const r = await c.query('SELECT s.*, p.features FROM tenant_settings s JOIN tenants t ON t.tenant_id=s.tenant_id JOIN saas_plans p ON p.plan_id=t.plan_id');

@@ -16,7 +16,7 @@ DO $$
 DECLARE t TEXT;
 BEGIN
   FOREACH t IN ARRAY ARRAY['tenant_settings','branches','business_hours','holidays','users','work_schedules','barber_days_off',
-    'services','barber_services','membership_plans','customer_memberships','custom_package_items','bookings',
+    'services','barber_services','membership_plans','offers','customer_memberships','custom_package_items','bookings',
     'booking_items','membership_usage','payments','invoices','notifications','attendance_logs','feedback']
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);

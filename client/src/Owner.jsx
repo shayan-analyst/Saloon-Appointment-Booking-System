@@ -2,14 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { Tabs, rs, DAYS, useAct } from './ui.jsx';
 import { DayDesk } from './Staff.jsx';
+import { PackagesAdmin } from './Packages.jsx';
 
 export default function Owner({ slug, session, salon, reloadSalon }) {
   const [tab, setTab] = useState('bookings');
-  return (<><Tabs tabs={[['bookings', 'Bookings'], ['staff', 'Staff'], ['branches', 'Branches'], ['services', 'Services'], ['hours', 'Hours']]} value={tab} onChange={setTab} />
+  return (<><Tabs tabs={[['bookings', 'Bookings'], ['staff', 'Staff'], ['branches', 'Branches'], ['services', 'Services'], ['packages', 'Packages & deals'], ['hours', 'Hours']]} value={tab} onChange={setTab} />
     {tab === 'bookings' && <DayDesk slug={slug} session={session} salon={salon} owner />}
     {tab === 'staff' && <StaffTab slug={slug} session={session} salon={salon} />}
     {tab === 'branches' && <Branches slug={slug} session={session} reload={reloadSalon} />}
     {tab === 'services' && <Services slug={slug} session={session} reload={reloadSalon} />}
+    {tab === 'packages' && <PackagesAdmin slug={slug} session={session} owner />}
     {tab === 'hours' && <Hours slug={slug} session={session} salon={salon} />}</>);
 }
 
@@ -57,15 +59,15 @@ function Branches({ slug, session, reload }) {
 
 function Services({ slug, session, reload }) {
   const opts = { token: session.token, tenant: slug };
-  const [list, setList] = useState([]); const [f, setF] = useState({ name: '', duration_min: 30, price: 500 }); const a = useAct();
+  const [list, setList] = useState([]); const [f, setF] = useState({ name: '', duration_min: 30, price: 500, is_standard: false }); const a = useAct();
   const load = () => api('/api/services?all=1', opts).then((r) => setList(r.services));
   useEffect(() => { load(); }, []); // eslint-disable-line
-  const add = (e) => { e.preventDefault(); a.run(async () => { await api('/api/services', { method: 'POST', ...opts, body: { ...f, duration_min: Number(f.duration_min), price: Number(f.price) } }); setF({ name: '', duration_min: 30, price: 500 }); load(); reload(); }, 'Service added.'); };
+  const add = (e) => { e.preventDefault(); a.run(async () => { await api('/api/services', { method: 'POST', ...opts, body: { ...f, duration_min: Number(f.duration_min), price: Number(f.price) } }); setF({ name: '', duration_min: 30, price: 500, is_standard: false }); load(); reload(); }, 'Service added.'); };
   const del = (id) => a.run(async () => { await api(`/api/services/${id}`, { method: 'DELETE', ...opts }); load(); reload(); });
   return (<>
     <form className="card" onSubmit={add}><h2>Add service</h2>
       <input required placeholder="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-      <div className="inline"><input type="number" min="5" value={f.duration_min} onChange={(e) => setF({ ...f, duration_min: e.target.value })} /><input type="number" min="0" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} /></div>{a.node}<button className="primary">Add</button></form>
+      <div className="inline"><input type="number" min="5" value={f.duration_min} onChange={(e) => setF({ ...f, duration_min: e.target.value })} /><input type="number" min="0" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} /></div><label className="chk" style={{ flex: 'none' }}><input type="checkbox" checked={f.is_standard} onChange={(e) => setF({ ...f, is_standard: e.target.checked })} />Standard service (covered by package visits)</label>{a.node}<button className="primary">Add</button></form>
     <div className="card"><h2>Services</h2><ul className="plain">{list.map((s) => <li className="row" key={s.id}><span>{s.name} <small>{s.duration_min} min{s.is_active ? '' : ' | off'}</small></span><span>{rs(s.price)} {s.is_active && <button className="link" onClick={() => del(s.id)}>Remove</button>}</span></li>)}</ul></div></>);
 }
 

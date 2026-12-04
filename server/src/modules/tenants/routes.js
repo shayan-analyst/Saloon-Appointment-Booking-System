@@ -18,7 +18,8 @@ async function provision(c, id) {
   await c.query('INSERT INTO tenant_settings(tenant_id,advance_required,advance_percent,cancel_window_hrs,slot_hold_min,no_show_policy) VALUES ($1,$2,$3,$4,$5,$6)', [id, s.advance_required, s.advance_percent, s.cancel_window_hrs, s.slot_hold_min, s.no_show_policy]);
   const br = (await c.query("INSERT INTO branches(tenant_id,name) VALUES ($1,'Main Branch') RETURNING branch_id", [id])).rows[0].branch_id;
   for (const h of defaults.hours) await c.query('INSERT INTO business_hours(tenant_id,branch_id,weekday,open_time,close_time,is_closed) VALUES ($1,$2,$3,$4,$5,$6)', [id, br, h.weekday, h.is_closed ? null : h.open_time, h.is_closed ? null : h.close_time, h.is_closed]);
-  for (const sv of defaults.services) await c.query('INSERT INTO services(tenant_id,name,duration_min,price) VALUES ($1,$2,$3,$4)', [id, sv.name, sv.duration_min, sv.price]);
+  for (const sv of defaults.services) await c.query('INSERT INTO services(tenant_id,name,duration_min,price,is_standard) VALUES ($1,$2,$3,$4,$5)', [id, sv.name, sv.duration_min, sv.price, sv.is_standard]);
+  await require('../memberships/plans').seedPlans(c, id);
 }
 
 pub.post('/register', async (req, res, next) => {

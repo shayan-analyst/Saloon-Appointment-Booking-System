@@ -5,6 +5,8 @@ import Customer from './Customer.jsx';
 import Owner from './Owner.jsx';
 import Platform from './Platform.jsx';
 import { DayDesk, BarberDesk } from './Staff.jsx';
+import { PackagesAdmin } from './Packages.jsx';
+import { Tabs } from './ui.jsx';
 
 const ROLE_LABEL = { Admin: 'Super Owner', Owner: 'Owner', Receptionist: 'Receptionist', Barber: 'Barber', Customer: 'Customer' };
 
@@ -48,11 +50,16 @@ export default function App() {
 function Role({ slug, salon, session, reload }) {
   switch (session.user.role) {
     case 'Customer': return <Customer slug={slug} salon={salon} session={session} />;
-    case 'Receptionist': return <DayDesk slug={slug} session={session} salon={salon} />;
+    case 'Receptionist': return <Reception slug={slug} salon={salon} session={session} />;
     case 'Barber': return <BarberDesk slug={slug} session={session} />;
     case 'Owner': return <Owner slug={slug} salon={salon} session={session} reloadSalon={reload} />;
     default: return <div className="card warn">This account type cannot use a salon page.</div>;
   }
+}
+
+function Reception({ slug, salon, session }) {
+  const [t, setT] = useState('day');
+  return (<><Tabs tabs={[['day', 'Bookings'], ['pk', 'Packages']]} value={t} onChange={setT} />{t === 'day' ? <DayDesk slug={slug} session={session} salon={salon} /> : <PackagesAdmin slug={slug} session={session} />}</>);
 }
 
 function Picker({ onPick, onPlatform }) {

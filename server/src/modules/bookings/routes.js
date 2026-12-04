@@ -6,6 +6,7 @@ const { requireTenant } = require('../../middleware/tenant');
 const { bad, notFound, conflict, forbidden } = require('../../errors');
 const A = require('./availability');
 const S = require('./service');
+const P = require('./pricing');
 const { BOOKING_SQL, mustGet, toDto } = require('./queries');
 const { notify, staffIds, flushEmails } = require('../notifications/service');
 const gateway = require('../payments/gateway');
@@ -52,17 +53,32 @@ router.get('/availability', requireRole('Customer', ...STAFF), async (req, res, 
   } catch (e) { next(e); }
 });
 
+// Price preview: package and offer applied, before the customer confirms (FR-OFF-02, FR-MEM-04)
+router.post('/quote', requireRole('Customer', ...STAFF), async (req, res, next) => {
+  try {
+    const b = z.object({ service_ids: ids, offer_code: z.string().trim().max(20).optional(), customer_id: z.number().int().positive().optional() }).parse(req.body);
+    const out = await req.db(async (c) => {
+      const ctx = await A.salonContext(c);
+      const svc = await S.loadServices(c, b.service_ids);
+      const customerId = req.user.role === 'Customer' ? req.user.id : (b.customer_id || 0);
+      const pr = await P.priceBooking(c, ctx, { customerId, services: svc, offerCode: b.offer_code || null });
+      return { subtotal: pr.subtotal, discount: pr.discount, total: pr.total, kind: pr.kind, note: pr.note, membership: pr.membership && { tier: pr.membership.tier, visits_left: pr.membership.visits_left, uses_visit: pr.membership.uses_visit }, offer: pr.offer, lines: pr.lines.map((l) => ({ ...l, name: svc.find((s) => s.service_id === l.service_id).name })) };
+    });
+    res.json(out);
+  } catch (e) { next(e); }
+});
+
 // Online booking by a customer (FR-BKG-01..08)
 router.post('/', requireRole('Customer'), async (req, res, next) => {
   try {
-    const b = z.object({ service_ids: ids, branch_id: z.number().int().positive().optional(), barber_id: barberChoice.default('auto'), date, time, payment_option: z.enum(['advance', 'pay_at_salon']).optional() }).parse(req.body);
+    const b = z.object({ service_ids: ids, branch_id: z.number().int().positive().optional(), barber_id: barberChoice.default('auto'), date, time, payment_option: z.enum(['advance', 'pay_at_salon']).optional(), offer_code: z.string().trim().max(20).optional() }).parse(req.body);
     const out = await req.db(async (c) => {
       const ctx = await A.salonContext(c);
       const branchId = await resolveBranch(c, req, b.branch_id);
-      return S.createBooking(c, ctx, req.tenantId, { source: 'online', branchId, customerId: req.user.id, createdBy: req.user.id, serviceIds: b.service_ids, barber: b.barber_id, date: b.date, time: b.time, pay: b.payment_option });
+      return S.createBooking(c, ctx, req.tenantId, { source: 'online', branchId, customerId: req.user.id, createdBy: req.user.id, serviceIds: b.service_ids, barber: b.barber_id, date: b.date, time: b.time, pay: b.payment_option, offerCode: b.offer_code || null });
     });
     flushEmails(req.tenantId);
-    res.status(201).json({ booking: toDto(out.booking, 'Customer'), advance_due: out.advance_due });
+    res.status(201).json({ booking: toDto(out.booking, 'Customer'), pricing: out.pricing, advance_due: out.advance_due });
   } catch (e) { next(e); }
 });
 
@@ -72,7 +88,7 @@ router.post('/walk-in', requireRole(...STAFF), async (req, res, next) => {
     const b = z.object({
       customer: z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().min(7).max(20), email: z.string().trim().email().max(120).optional() }),
       service_ids: ids, branch_id: z.number().int().positive().optional(), barber_id: barberChoice.default('auto'), date: date.optional(), time: time.optional(),
-      payment: z.object({ method: z.enum(['cash', 'card', 'online']), amount: z.number().positive() }).optional(),
+      payment: z.object({ method: z.enum(['cash', 'card', 'online']), amount: z.number().positive() }).optional(), offer_code: z.string().trim().max(20).optional(),
     }).parse(req.body);
     const out = await req.db(async (c) => {
       const ctx = await A.salonContext(c);
@@ -82,7 +98,7 @@ router.post('/walk-in', requireRole(...STAFF), async (req, res, next) => {
       if (!cu) cu = (await c.query("INSERT INTO users(tenant_id,role,name,email,phone) VALUES ($1,'Customer',$2,$3,$4) RETURNING *", [tid, b.customer.name, b.customer.email || null, b.customer.phone])).rows[0];
       else if (!cu.email && b.customer.email) await c.query('UPDATE users SET email=$2 WHERE user_id=$1', [cu.user_id, b.customer.email]);
       const branchId = await resolveBranch(c, req, b.branch_id);
-      const r = await S.createBooking(c, ctx, tid, { source: 'walk_in', branchId, customerId: cu.user_id, createdBy: req.user.id, serviceIds: b.service_ids, barber: b.barber_id, date: b.date || ctx.today, time: b.time });
+      const r = await S.createBooking(c, ctx, tid, { source: 'walk_in', branchId, customerId: cu.user_id, createdBy: req.user.id, serviceIds: b.service_ids, barber: b.barber_id, date: b.date || ctx.today, time: b.time, offerCode: b.offer_code || null });
       if (b.payment) await S.recordPayment(c, tid, r.booking.booking_id, { amount: b.payment.amount, method: b.payment.method, type: b.payment.amount >= Number(r.booking.total_amount) ? 'final' : 'advance' });
       return { ...r, booking: await mustGet(c, r.booking.booking_id) };
     });

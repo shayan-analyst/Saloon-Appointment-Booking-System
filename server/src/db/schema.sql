@@ -116,6 +116,7 @@ CREATE TABLE services (
   duration_min INT NOT NULL CHECK (duration_min > 0 AND duration_min <= 480),
   price        NUMERIC(10,2) NOT NULL CHECK (price >= 0),
   is_active    BOOLEAN NOT NULL DEFAULT TRUE,
+  is_standard  BOOLEAN NOT NULL DEFAULT FALSE,   -- standard services (haircut, beard trim) are covered by package visits
   UNIQUE (tenant_id, service_id)
 );
 CREATE UNIQUE INDEX services_name_uq ON services (tenant_id, lower(name)) WHERE is_active;
@@ -138,6 +139,8 @@ CREATE TABLE membership_plans (
   visits_included INT,                       -- NULL = unlimited
   discount_percent INT NOT NULL DEFAULT 0 CHECK (discount_percent BETWEEN 0 AND 100),
   benefits        TEXT,
+  includes_premium BOOLEAN NOT NULL DEFAULT FALSE, -- visits also cover premium services (Platinum)
+  no_advance      BOOLEAN NOT NULL DEFAULT FALSE, -- member is exempt from the advance payment (Gold, Platinum)
   is_active       BOOLEAN NOT NULL DEFAULT TRUE,
   UNIQUE (tenant_id, plan_id),
   UNIQUE (tenant_id, tier, billing_cycle)
@@ -170,6 +173,25 @@ CREATE TABLE custom_package_items (
   FOREIGN KEY (tenant_id, service_id) REFERENCES services(tenant_id, service_id)
 );
 
+-- Deals the salon offers to its customers: automatic or by code, percent or fixed amount
+CREATE TABLE offers (
+  offer_id      SERIAL PRIMARY KEY,
+  tenant_id     INT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+  title         VARCHAR(80) NOT NULL,
+  description   TEXT,
+  code          VARCHAR(20),                  -- NULL = applied automatically
+  discount_type VARCHAR(8) NOT NULL CHECK (discount_type IN ('percent','flat')),
+  value         NUMERIC(10,2) NOT NULL CHECK (value > 0),
+  min_amount    NUMERIC(10,2) NOT NULL DEFAULT 0,
+  valid_from    DATE NOT NULL,
+  valid_to      DATE NOT NULL,
+  is_active     BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (tenant_id, offer_id),
+  CHECK (valid_to >= valid_from),
+  CHECK (discount_type <> 'percent' OR value <= 100)
+);
+CREATE UNIQUE INDEX offers_code_uq ON offers (tenant_id, upper(code)) WHERE code IS NOT NULL;
+
 CREATE TABLE bookings (
   booking_id    SERIAL PRIMARY KEY,
   tenant_id     INT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
@@ -185,6 +207,7 @@ CREATE TABLE bookings (
   total_amount  NUMERIC(10,2) NOT NULL DEFAULT 0,
   advance_paid  NUMERIC(10,2) NOT NULL DEFAULT 0,
   membership_id INT,
+  offer_id      INT,
   hold_expires_at TIMESTAMPTZ,
   policy_snapshot JSONB,                      -- salon policies at booking time (FR-TEN-05)
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -194,6 +217,7 @@ CREATE TABLE bookings (
   FOREIGN KEY (tenant_id, customer_id) REFERENCES users(tenant_id, user_id),
   FOREIGN KEY (tenant_id, barber_id)   REFERENCES users(tenant_id, user_id),
   FOREIGN KEY (tenant_id, membership_id) REFERENCES customer_memberships(tenant_id, membership_id),
+  FOREIGN KEY (tenant_id, offer_id)      REFERENCES offers(tenant_id, offer_id),
   -- a barber can never have two live bookings that overlap (FR-AVL-04)
   CONSTRAINT bookings_no_overlap EXCLUDE USING gist (
     barber_id WITH =, tstzrange(start_time, end_time, '[)') WITH &&

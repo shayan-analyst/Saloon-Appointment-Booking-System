@@ -32,3 +32,5 @@ code { background:#f0f1f4; padding:1px 5px; border-radius:4px; }
 .st { padding:1px 8px; border-radius:999px; background:#eef0f4; color:var(--muted); } .st-Confirmed { background:#e3f1ff; color:#175cd3; } .st-Completed { background:#e3f6ea; color:#067647; } .st-Cancelled,.st-Noshow { background:#fde8e8; color:#b42318; } .st-InProgress { background:#fff3d6; color:#93370d; }
 .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin:12px 0; } .tile { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px; } .tile b { display:block; font-size:1.3rem; color:var(--brand); }
 @media (max-width:520px){ .row { flex-direction:column; } .acts { justify-content:flex-start; text-align:left; } }
+.quote { background:#fafbfc; border:1px solid var(--line); border-radius:8px; padding:10px; margin:8px 0; } .row2 { display:flex; justify-content:space-between; gap:12px; padding:2px 0; }
+.ok-card { border-color:#a6d8bb; background:#f3fbf6; } .warn-text { color:#93370d; }

@@ -6,9 +6,9 @@ const { requireAuth, requireRole } = require('../../middleware/auth');
 const { requireTenant } = require('../../middleware/tenant');
 const { notFound } = require('../../errors');
 
-const body = z.object({ name: z.string().trim().min(2).max(80), duration_min: z.number().int().min(5).max(480), price: z.number().min(0).max(1_000_000) });
+const body = z.object({ name: z.string().trim().min(2).max(80), duration_min: z.number().int().min(5).max(480), price: z.number().min(0).max(1_000_000), is_standard: z.boolean().optional() });
 const toDto = (row, role) => {
-  const o = { id: row.service_id, name: row.name, duration_min: row.duration_min, is_active: row.is_active };
+  const o = { id: row.service_id, name: row.name, duration_min: row.duration_min, is_active: row.is_active, is_standard: row.is_standard };
   if (role !== 'Barber') o.price = Number(row.price);
   return o;
 };
@@ -37,7 +37,7 @@ router.get('/', async (req, res, next) => {
 router.post('/', requireRole('Owner'), async (req, res, next) => {
   try {
     const b = body.parse(req.body);
-    const r = await req.db((c) => c.query('INSERT INTO services(tenant_id,name,duration_min,price) VALUES ($1,$2,$3,$4) RETURNING *', [req.tenantId, b.name, b.duration_min, b.price]));
+    const r = await req.db((c) => c.query('INSERT INTO services(tenant_id,name,duration_min,price,is_standard) VALUES ($1,$2,$3,$4,$5) RETURNING *', [req.tenantId, b.name, b.duration_min, b.price, !!b.is_standard]));
     res.status(201).json({ service: toDto(r.rows[0], 'Owner') });
   } catch (e) { next(e); }
 });
@@ -45,7 +45,7 @@ router.patch('/:id', requireRole('Owner'), async (req, res, next) => {
   try {
     const id = z.coerce.number().int().parse(req.params.id);
     const b = body.partial().extend({ is_active: z.boolean().optional() }).parse(req.body);
-    const r = await req.db((c) => c.query('UPDATE services SET name=COALESCE($2,name), duration_min=COALESCE($3,duration_min), price=COALESCE($4,price), is_active=COALESCE($5,is_active) WHERE service_id=$1 RETURNING *', [id, b.name, b.duration_min, b.price, b.is_active]));
+    const r = await req.db((c) => c.query('UPDATE services SET name=COALESCE($2,name), duration_min=COALESCE($3,duration_min), price=COALESCE($4,price), is_active=COALESCE($5,is_active), is_standard=COALESCE($6,is_standard) WHERE service_id=$1 RETURNING *', [id, b.name, b.duration_min, b.price, b.is_active, b.is_standard]));
     if (!r.rowCount) throw notFound('Service not found.');
     res.json({ service: toDto(r.rows[0], 'Owner') });
   } catch (e) { next(e); }
