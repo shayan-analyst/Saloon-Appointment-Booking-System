@@ -125,7 +125,7 @@ r.get('/:id', async (req, res) => {
     const b = (await c.query(`${BOOKING_SELECT} WHERE ${where.join(' AND ')}`, args)).rows[0];
     if (!b) throw notFound('Booking not found.');
     const [items, hist, pays, inv] = await Promise.all([
-      c.query('SELECT s.name, bi.price_snapshot, bi.duration_snapshot, bi.covered_by_membership FROM booking_items bi JOIN services s ON s.id = bi.service_id WHERE bi.booking_id = $1', [id]),
+      c.query('SELECT bi.service_id, s.name, bi.price_snapshot, bi.duration_snapshot, bi.covered_by_membership FROM booking_items bi JOIN services s ON s.id = bi.service_id WHERE bi.booking_id = $1', [id]),
       c.query('SELECT h.from_status, h.to_status, h.changed_at, h.note, u.full_name AS changed_by FROM booking_status_history h LEFT JOIN users u ON u.id = h.changed_by WHERE h.booking_id = $1 ORDER BY h.changed_at, h.id', [id]),
       c.query('SELECT id, amount_pkr, kind, method, status, provider_ref, created_at FROM payments WHERE booking_id = $1 ORDER BY created_at', [id]),
       c.query('SELECT invoice_no, subtotal_pkr, discount_pkr, tax_pkr, total_pkr, issued_at FROM invoices WHERE booking_id = $1', [id]),

@@ -1,0 +1,222 @@
+import { useState, useEffect } from 'react';
+import { api, qs, session } from '../api';
+import { useAuth, go } from '../App.jsx';
+import { Load, useLoad, pkr, fmtDate, Stars, Badge, Field, useToast, addDays, todayStr, DAYS, hhmm } from '../ui.jsx';
+
+export const PublicNav = () => {
+  const { me, logout } = useAuth();
+  return (
+    <div className="pubnav">
+      <a className="logo" href="#/">Groom<b>Slots</b></a>
+      <div className="row">
+        {me ? <><a className="btn ghost sm" href="#/app">My account</a><button className="btn sm" onClick={logout}>Log out</button></> : <><a className="btn ghost sm" href="#/login">Log in</a></>}
+      </div>
+    </div>
+  );
+};
+
+export function Landing() {
+  const s = useLoad(() => api('/public/salons', { tenant: null, auth: false }));
+  return (
+    <div className="pub">
+      <PublicNav />
+      <div className="hero">
+        <h1>Book a barber, stylist or spa slot in under a minute.</h1>
+        <p>GroomSlots connects men's grooming salons with their customers. Pick a salon, choose your services and professional, and see only the times that are really free.</p>
+      </div>
+      <Load s={s}>{(list) => (
+        <div className="grid g3 mb">
+          {list.map((t) => (
+            <a key={t.slug} href={`#/s/${t.slug}`} className="card" style={{ textDecoration: 'none', color: 'inherit' }}>
+              <div className="row between"><h2>{t.name}</h2><Badge s="brass">{t.plan}</Badge></div>
+              <div className="muted small mt8">{t.city} · {t.branch_count} branch{t.branch_count > 1 ? 'es' : ''}</div>
+              <p className="small">{t.description}</p>
+              <div className="row between small"><span><Stars n={t.rating} /> <b>{t.rating || '–'}</b> <span className="muted">({t.review_count})</span></span><span className="muted">from {pkr(t.from_price)}</span></div>
+              <div className="small muted mt8">{(t.branches || []).map((b) => b.name).join(' · ')}</div>
+            </a>
+          ))}
+        </div>
+      )}</Load>
+      <div className="card mb row between wrap"><div><h3>Own a salon?</h3><div className="muted">Run bookings, staff, shifts, memberships and reports from one dashboard. Plans start free.</div></div><a className="btn brass" href="#/login">Log in to your salon</a></div>
+    </div>
+  );
+}
+
+export function SalonPage({ slug }) {
+  const s = useLoad(() => api('/public/salon', { tenant: slug, auth: false }), [slug]);
+  return (
+    <div className="pub">
+      <PublicNav />
+      <Load s={s}>{(d) => {
+        const cats = [...new Set(d.services.map((x) => x.category))];
+        return (<>
+          <div className="row between wrap mb">
+            <div><h1>{d.salon.name}</h1><div className="muted">{d.salon.city} · <Stars n={d.rating.rating} /> {d.rating.rating || '–'} ({d.rating.count} reviews)</div></div>
+            <a className="btn brass" href={`#/s/${slug}/book`}>Book an appointment</a>
+          </div>
+          <p className="muted" style={{ maxWidth: 680 }}>{d.salon.description}</p>
+          <h2 className="mt">Branches</h2>
+          <div className="grid g3 mt8">{d.branches.map((b) => (
+            <div className="card" key={b.id}><h3>{b.name}</h3><div className="small muted">{b.address}</div><div className="small muted">{b.phone}</div>
+              <div className="small mt8">Open {hhmm(b.hours?.find((h) => !h.closed)?.open)}–{hhmm(b.hours?.find((h) => !h.closed)?.close)}{b.hours?.some((h) => h.closed) ? ` · closed ${b.hours.filter((h) => h.closed).map((h) => DAYS[h.weekday]).join(', ')}` : ''}</div>
+              {b.policy?.advance_required && <div className="small mt8"><Badge s="warn">{b.policy.advance_percent}% advance</Badge></div>}
+              <div className="small muted mt8">Free cancellation up to {b.policy?.cancel_window_hrs}h before.</div>
+            </div>))}</div>
+          <h2 className="mt">Services &amp; prices</h2>
+          <div className="grid g3 mt8">{cats.map((c) => (
+            <div className="card" key={c}><h3>{c}</h3>{d.services.filter((x) => x.category === c).map((x) => (
+              <div key={x.id} className="row between small mt8"><span>{x.name} <span className="muted">· {x.duration_min} min</span></span><b>{pkr(x.price_pkr)}</b></div>))}</div>))}</div>
+          <h2 className="mt">Our team</h2>
+          <div className="grid g4 mt8">{d.team.slice(0, 12).map((p) => (
+            <div className="card" key={p.id}><b>{p.full_name}</b><div className="small muted">{p.job_designation}</div>{p.rating && <div className="small"><Stars n={p.rating} /> {p.rating}</div>}</div>))}</div>
+          {d.packages.length > 0 && <><h2 className="mt">Memberships</h2>
+            <div className="grid g4 mt8">{d.packages.map((p) => (<div className="card" key={p.id}><b>{p.name}</b><div className="muted small">{p.benefits}</div><div className="mt8"><b>{pkr(p.price_pkr)}</b> <span className="small muted">/ {p.validity_days} days</span></div></div>))}</div></>}
+          <h2 className="mt">What customers say</h2>
+          <div className="grid g2 mt8 mb">{d.reviews.map((r, i) => (<div className="card" key={i}><Stars n={r.rating} /> <b>{r.customer}</b><div className="small">“{r.comment}”</div><div className="small muted">{fmtDate(r.created_at)}</div></div>))}</div>
+        </>);
+      }}</Load>
+    </div>
+  );
+}
+
+// ---- login with one-click demo accounts (used for the live demo)
+const DEMOS = [
+  ['Super Admin', 'superadmin@groomslots.com', 'Platform'],
+  ['Owner · Xypex (Premium)', 'owner@xypexstudio.com', '4 branches'],
+  ['Branch Manager', 'manager.xyp01@xypexstudio.com', 'XYP-01 DHA'],
+  ['Receptionist', 'reception.xyp01@xypexstudio.com', 'XYP-01 DHA'],
+  ['Barber', 'barber1.xyp01@xypexstudio.com', 'Service professional'],
+  ['Cleaner', 'cleaner.xyp01@xypexstudio.com', 'Daily tasks'],
+  ['Customer', 'customer1@xypexstudio.com', 'Xypex customer'],
+  ['Owner · Glow (Standard)', 'owner@glowtheory.com', '2 branches'],
+  ['Owner · Evolve (Free)', 'owner@evolvesalon.com', '1 branch'],
+];
+export function LoginPage({ redirect }) {
+  const { login } = useAuth();
+  const [f, setF] = useState({ email: '', password: '' });
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const submit = async (e, v = f) => {
+    e?.preventDefault(); setBusy(true); setErr('');
+    try { const r = await login(v.email, v.password); go(redirect || '/app'); return r; } catch (x) { setErr(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="login">
+      <div className="l">
+        <div><a className="logo" style={{ color: '#fff' }} href="#/">Groom<b>Slots</b></a><h1 className="mt">Every chair, every slot, every branch.</h1>
+          <p style={{ color: '#cfc6b4', maxWidth: 420 }}>Multi-tenant salon booking and management. Choose a demo account to explore each role.</p></div>
+        <div><div className="small" style={{ color: '#a99f8c', marginBottom: 8 }}>DEMO ACCOUNTS · password @12345678</div>
+          <div className="demo">{DEMOS.map(([n, e, s]) => <button key={e} onClick={() => { setF({ email: e, password: '@12345678' }); submit(null, { email: e, password: '@12345678' }); }}>{n}<small>{s}</small></button>)}</div></div>
+      </div>
+      <div className="r">
+        <form onSubmit={submit} style={{ width: '100%', maxWidth: 380 }}>
+          <h1 className="mb">Welcome back</h1>
+          <Field label="Email"><input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+          <Field label="Password"><input type="password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+          {err && <div className="small mb" style={{ color: 'var(--bad)' }}>{err}</div>}
+          <button className="btn brass" style={{ width: '100%' }} disabled={busy}>{busy ? 'Signing in…' : 'Log in'}</button>
+          <div className="small muted mt">New customer? Open a salon page and register while booking.</div>
+          <RegisterHint />
+        </form>
+      </div>
+    </div>
+  );
+}
+function RegisterHint() {
+  const [open, setOpen] = useState(false);
+  const [slug, setSlug] = useState('xypex-studio');
+  const [f, setF] = useState({ full_name: '', email: '', phone: '', password: '' });
+  const { login } = useAuth(); const toast = useToast(); const [err, setErr] = useState('');
+  if (!open) return <button type="button" className="btn ghost sm mt8" onClick={() => setOpen(true)}>Create a customer account</button>;
+  const reg = async () => {
+    try { await api('/auth/register', { method: 'POST', body: f, tenant: slug, auth: false }); await login(f.email, f.password); toast('Account created'); go('/app'); } catch (x) { setErr(x.message); }
+  };
+  return (<div className="card mt"><h3 className="mb">Create account</h3>
+    <Field label="Salon"><select value={slug} onChange={(e) => setSlug(e.target.value)}><option value="xypex-studio">Xypex Studio</option><option value="glow-theory">Glow Theory</option><option value="evolve">Evolve</option></select></Field>
+    {['full_name', 'email', 'phone', 'password'].map((k) => <Field key={k} label={k.replace('_', ' ')}><input type={k === 'password' ? 'password' : 'text'} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>)}
+    {err && <div className="small mb" style={{ color: 'var(--bad)' }}>{err}</div>}
+    <button type="button" className="btn" onClick={reg}>Register</button></div>);
+}
+
+// ---- Booking wizard (customers online; staff for phone / walk-in / admin bookings)
+export function BookingWizard({ slug, mode = 'customer', onDone, defaultBranch }) {
+  const { me } = useAuth(); const toast = useToast();
+  const salon = useLoad(() => api('/public/salon', { tenant: slug, auth: false }), [slug]);
+  const DK = 'gs_draft_' + mode;
+  const [st, setSt] = useState(() => { try { return mode === 'staff' ? {} : JSON.parse(sessionStorage.getItem(DK) || 'null') || {}; } catch { return {}; } });
+  const set = (p) => setSt((s) => { const n = { ...s, ...p }; try { sessionStorage.setItem(DK, JSON.stringify(n)); } catch { /* ignore */ } return n; });
+  const [step, setStep] = useState(st.branch_id ? (st.service_ids?.length ? 3 : 2) : 1);
+  const [slots, setSlots] = useState(null); const [busy, setBusy] = useState(false);
+  const [booked, setBooked] = useState(null); const [cust, setCust] = useState({ full_name: '', phone: '' }); const [source, setSource] = useState('phone');
+  const date = st.date || addDays(todayStr(), mode === 'staff' ? 0 : 1);
+  useEffect(() => { if (defaultBranch && !st.branch_id) { set({ branch_id: defaultBranch }); setStep(2); } }, [defaultBranch]); // eslint-disable-line
+  useEffect(() => {
+    if (step !== 3 || !st.branch_id || !st.service_ids?.length) return;
+    setSlots(null);
+    api('/public/availability' + qs({ branch_id: st.branch_id, service_ids: st.service_ids.join(','), date, professional_id: st.professional_id }), { tenant: slug, auth: false }).then(setSlots).catch((e) => setSlots({ error: e.message, slots: [], professionals: [] }));
+  }, [step, st.branch_id, JSON.stringify(st.service_ids), date, st.professional_id]); // eslint-disable-line
+
+  return (<Load s={salon}>{(d) => {
+    const allowed = mode === 'staff' && me && !me.is_owner ? d.branches.filter((b) => (me.my_branches || []).some((x) => x.id === b.id)) : d.branches;
+    const branch = d.branches.find((b) => b.id === st.branch_id);
+    const svcs = d.services.filter((s) => s.branches?.some((b) => b.branch_id === st.branch_id));
+    const chosen = svcs.filter((s) => st.service_ids?.includes(s.id));
+    const priceOf = (s) => s.branches.find((b) => b.branch_id === st.branch_id)?.price ?? s.price_pkr;
+    const total = chosen.reduce((a, s) => a + Number(priceOf(s)), 0);
+    const minutes = chosen.reduce((a, s) => a + s.duration_min, 0);
+    const labels = ['Branch', 'Services', 'Time', 'Confirm'];
+    const confirm = async () => {
+      if (mode === 'customer' && !me) { go('/login?redirect=' + encodeURIComponent(`/s/${slug}/book`)); return; }
+      setBusy(true);
+      try {
+        const body = { branch_id: st.branch_id, service_ids: st.service_ids, start: st.start, professional_id: st.professional_id || null };
+        if (mode === 'staff') { body.source = source; body.customer = cust; if (st.customer_id) { body.customer_id = st.customer_id; delete body.customer; } }
+        const b = await api('/bookings', { method: 'POST', body, tenant: slug });
+        sessionStorage.removeItem(DK); setBooked(b); setStep(5);
+      } catch (e) { toast(e.message, true); if (e.body?.code === 'SLOT_TAKEN') setStep(3); } finally { setBusy(false); }
+    };
+    if (step === 5 && booked) return <Done b={booked} slug={slug} mode={mode} onDone={onDone} />;
+    return (<div>
+      <div className="steps">{labels.map((l, i) => <span key={l} className={'step' + (step === i + 1 ? ' on' : step > i + 1 ? ' done' : '')}>{i + 1}. {l}</span>)}</div>
+      {step === 1 && <div className="grid g2">{allowed.map((b) => (
+        <div key={b.id} className="card" style={{ cursor: 'pointer', borderColor: st.branch_id === b.id ? 'var(--brass)' : undefined }} onClick={() => { set({ branch_id: b.id, service_ids: [], start: null, professional_id: null }); setStep(2); }}>
+          <h3>{b.name}</h3><div className="small muted">{b.address}</div><div className="small mt8">{b.policy?.advance_required ? `${b.policy.advance_percent}% advance to confirm` : 'No advance payment'}</div></div>))}</div>}
+      {step === 2 && <div>
+        <div className="grid g2">{svcs.map((s) => { const on = st.service_ids?.includes(s.id); return (
+          <div key={s.id} className={'svc' + (on ? ' on' : '')} onClick={() => set({ service_ids: on ? st.service_ids.filter((x) => x !== s.id) : [...(st.service_ids || []), s.id], start: null, professional_id: null })}>
+            <div><b>{s.name}</b><div className="small muted">{s.category} · {s.duration_min} min</div></div><b>{pkr(priceOf(s))}</b></div>); })}</div>
+        <div className="row between mt"><button className="btn ghost" onClick={() => setStep(1)}>Back</button><div className="row"><span className="muted">{chosen.length} selected · {minutes} min · <b>{pkr(total)}</b></span><button className="btn brass" disabled={!chosen.length} onClick={() => setStep(3)}>Choose time</button></div></div></div>}
+      {step === 3 && <div>
+        <div className="grid g2">
+          <Field label="Date"><input type="date" min={todayStr()} value={date} onChange={(e) => set({ date: e.target.value, start: null })} /></Field>
+          <Field label="Professional"><select value={st.professional_id || ''} onChange={(e) => set({ professional_id: e.target.value || null, start: null })}><option value="">Any available (auto-assign)</option>{slots?.professionals?.map((p) => <option key={p.id} value={p.id}>{p.full_name} · {p.designation}</option>)}</select></Field></div>
+        {!slots ? <div className="spin">Checking free times…</div> : slots.error ? <div className="card" style={{ color: 'var(--bad)' }}>{slots.error}</div> : slots.slots.length === 0 ? <div className="card muted">No free slots{slots.closed ? ` (${slots.closed.replace('_', ' ')})` : ''} on this day. Try another date or professional.</div> :
+          <div className="slots">{slots.slots.map((s) => <button key={s.start} className={'slot' + (st.start === s.start ? ' on' : '')} onClick={() => set({ start: s.start, pros: s.professional_ids })}>{s.time}</button>)}</div>}
+        <div className="row between mt"><button className="btn ghost" onClick={() => setStep(2)}>Back</button><button className="btn brass" disabled={!st.start} onClick={() => setStep(4)}>Review</button></div></div>}
+      {step === 4 && <div className="card">
+        <h3>{branch?.name}</h3><div className="muted small">{fmtDate(st.start, { weekday: 'long', day: 'numeric', month: 'long' })} at {new Date(st.start).toLocaleTimeString('en-GB', { timeZone: 'Asia/Karachi', hour: '2-digit', minute: '2-digit' })}</div>
+        {chosen.map((s) => <div key={s.id} className="row between mt8"><span>{s.name}</span><span>{pkr(priceOf(s))}</span></div>)}
+        <div className="row between mt8"><b>Total</b><b>{pkr(total)}</b></div>
+        {mode === 'customer' && branch?.policy?.advance_required && <div className="small mt8"><Badge s="warn">Advance {branch.policy.advance_percent}% = {pkr(total * branch.policy.advance_percent / 100)}</Badge> Pay within {branch.policy.slot_hold_min} minutes to keep your slot.</div>}
+        {mode === 'staff' && <div className="mt"><div className="form2"><Field label="Customer name"><input value={cust.full_name} onChange={(e) => setCust({ ...cust, full_name: e.target.value })} /></Field><Field label="Phone"><input value={cust.phone} onChange={(e) => setCust({ ...cust, phone: e.target.value })} /></Field></div>
+          <Field label="Booking type"><select value={source} onChange={(e) => setSource(e.target.value)}><option value="phone">Phone booking</option><option value="walk_in">Walk-in (check in now)</option><option value="admin">Admin booking</option></select></Field></div>}
+        <div className="row between mt"><button className="btn ghost" onClick={() => setStep(3)}>Back</button><button className="btn brass" disabled={busy || (mode === 'staff' && (!cust.full_name || !cust.phone))} onClick={confirm}>{mode === 'customer' && !me ? 'Log in to book' : busy ? 'Booking…' : 'Confirm booking'}</button></div></div>}
+    </div>);
+  }}</Load>);
+}
+function Done({ b, slug, mode, onDone }) {
+  const [left, setLeft] = useState(b.hold_expires_at ? Math.max(0, Math.round((new Date(b.hold_expires_at) - Date.now()) / 1000)) : 0);
+  const [paid, setPaid] = useState(b.status !== 'pending_payment'); const [msg, setMsg] = useState(''); const toast = useToast();
+  useEffect(() => { if (paid || !left) return; const t = setInterval(() => setLeft((x) => Math.max(0, x - 1)), 1000); return () => clearInterval(t); }, [paid, left]);
+  const pay = async (outcome) => { try { await api(`/bookings/${b.id}/pay-advance`, { method: 'POST', body: { outcome }, tenant: slug }); setPaid(true); toast('Payment received. Booking confirmed.'); } catch (e) { setMsg(e.message); } };
+  return (<div className="card" style={{ textAlign: 'center', padding: 32 }}>
+    <h2>{paid ? 'Booking confirmed' : 'Almost there'}</h2>
+    {!paid && <><p className="muted">Pay the advance of <b>{pkr(b.advance_due_pkr)}</b> to confirm. Slot held for {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}.</p>
+      {msg && <div className="small mb" style={{ color: 'var(--bad)' }}>{msg}</div>}
+      <div className="row wrap" style={{ justifyContent: 'center' }}><button className="btn brass" disabled={!left} onClick={() => pay('success')}>Pay with card (demo gateway)</button><button className="btn ghost" onClick={() => pay('fail')}>Simulate failed payment</button></div></>}
+    {paid && <p className="muted">{mode === 'staff' ? 'The booking is on the calendar.' : 'We have sent you an in-app confirmation. See you soon!'}</p>}
+    <div className="row mt" style={{ justifyContent: 'center' }}><button className="btn" onClick={() => (onDone ? onDone() : go('/app/bookings'))}>{mode === 'staff' ? 'Back to bookings' : 'View my bookings'}</button></div></div>);
+}
+
+export function BookingPage({ slug }) {
+  return (<div className="pub"><PublicNav /><h1 className="mb">Book at {slug.replace('-', ' ')}</h1><BookingWizard slug={slug} mode="customer" /></div>);
+}
