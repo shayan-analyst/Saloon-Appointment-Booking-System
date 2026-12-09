@@ -62,7 +62,7 @@ async function createBooking(c, req, i) {
   const when = startDate.toLocaleString('en-GB', { timeZone: 'Asia/Karachi', weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   await notify(c, tid, { userId: cu.user_id, customerId: i.customer_id, bookingId: b.id, event: status === 'pending_payment' ? 'booking_pending' : 'booking_confirmed',
     message: status === 'pending_payment' ? `Pay the advance within ${branch.slot_hold_min} minutes to confirm your ${when} booking at ${branch.name}.` : `Your appointment on ${when} at ${branch.name} is confirmed.` });
-  await notify(c, tid, { userId: pu.user_id, bookingId: b.id, event: 'booking_new', message: `New booking ${when} for ${cu.full_name}` });
+  await notify(c, tid, { userId: pu.user_id, bookingId: b.id, event: status === 'checked_in' ? 'customer_arrived' : 'booking_new', message: status === 'checked_in' ? `Walk-in customer ${cu.full_name} is waiting for you.` : `New booking ${when} for ${cu.full_name}` });
   return { ...b, advance_due_pkr: needAdvance ? money(pr.total * branch.advance_percent / 100) : 0 };
 }
 
@@ -91,6 +91,26 @@ function scope(req, where, args) {
   throw forbidden();
 }
 
+// Staff who only see their own bookings (barbers) get no contact details and no money; the desk and managers see everything.
+function lens(req) {
+  const a = req.access;
+  if (a.isPlatform || !a.isStaff) return { phone: true, money: true };
+  return { phone: a.can('customer.view'), money: a.can('payment.record') || a.can('invoice.view') || a.can('report.view') };
+}
+const MONEY = ['subtotal_pkr', 'discount_pkr', 'total_pkr', 'paid_pkr', 'balance_due_pkr'];
+function mask(req, b) {
+  const v = lens(req); const o = { ...b };
+  if (!v.phone) o.customer_phone = null;
+  if (!v.money) { MONEY.forEach((k) => delete o[k]); o.masked = true; }
+  return o;
+}
+function ownOnly(req) {
+  const a = req.access;
+  if (a.isPlatform || !a.isStaff) return false;
+  const br = a.branches('booking.view');
+  return br !== null && !br.length;
+}
+
 // ---------- list (scoped to what the caller may see)
 r.get('/', async (req, res) => {
   const q = z.object({ branch_id: uuid.optional(), professional_id: uuid.optional(), status: z.string().optional(), date: dateStr.optional(), from: dateStr.optional(), to: dateStr.optional(), customer_id: uuid.optional(), q: z.string().max(60).optional() }).parse(req.query);
@@ -107,7 +127,7 @@ r.get('/', async (req, res) => {
   if (q.q) { args.push(`%${q.q}%`); where.push(`(cu.full_name ILIKE $${args.length} OR cu.phone ILIKE $${args.length})`); }
   const { limit, offset } = page(req.query);
   const sql = `${BOOKING_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY b.start_at ${req.query.order === 'desc' ? 'DESC' : 'ASC'} LIMIT ${limit} OFFSET ${offset}`;
-  res.json(await req.db(async (c) => { await av.expireHolds(c); return (await c.query(sql, args)).rows; }));
+  res.json(await req.db(async (c) => { await av.expireHolds(c); return (await c.query(sql, args)).rows.map((x) => mask(req, x)); }));
 });
 
 r.get('/mine', async (req, res) => {
@@ -131,7 +151,10 @@ r.get('/:id', async (req, res) => {
       c.query('SELECT invoice_no, subtotal_pkr, discount_pkr, tax_pkr, total_pkr, issued_at FROM invoices WHERE booking_id = $1', [id]),
     ]);
     const adv = (await c.query('SELECT policy_snapshot FROM bookings WHERE id = $1', [id])).rows[0].policy_snapshot;
-    return { ...b, items: items.rows, history: hist.rows, payments: pays.rows, invoice: inv.rows[0] || null, policy: adv, balance_due_pkr: Math.max(0, money(b.total_pkr - b.paid_pkr)) };
+    const full = { ...b, items: items.rows, history: hist.rows, payments: pays.rows, invoice: inv.rows[0] || null, policy: adv, balance_due_pkr: Math.max(0, money(b.total_pkr - b.paid_pkr)) };
+    const out = mask(req, full);
+    if (out.masked) { out.items = items.rows.map((i) => ({ service_id: i.service_id, name: i.name, duration_snapshot: i.duration_snapshot })); out.payments = []; out.invoice = null; out.policy = null; }
+    return out;
   }));
 });
 
@@ -201,6 +224,7 @@ r.patch('/:id/status', async (req, res) => {
   const body = z.object({ status: z.enum(['confirmed', 'checked_in', 'in_service', 'completed', 'no_show', 'rejected']), note: z.string().max(200).optional(), payment_method: z.enum(['cash', 'card', 'bank_transfer', 'online_gateway', 'other']).optional() }).parse(req.body);
   res.json(await req.db(async (c) => {
     const b = await loadFor(c, req, id, 'booking.status.update');
+    if (ownOnly(req) && !['in_service', 'completed'].includes(body.status)) throw forbidden('Only the front desk can check customers in or mark no-shows. You can start and complete your own services.');
     if (!(TRANSITIONS[b.status] || []).includes(body.status)) throw conflict(`A ${b.status.replace('_', ' ')} booking cannot become ${body.status.replace('_', ' ')}.`);
     await c.query('UPDATE bookings SET status = $2 WHERE id = $1', [id, body.status]);
     await history(c, b.tenant_id, id, b.status, body.status, req.user.id, body.note);
@@ -223,7 +247,11 @@ r.patch('/:id/status', async (req, res) => {
       if (pol === 'advance_refunded' && adv > 0) await refund(c, req, { ...b, status: 'no_show' }, adv, 'Advance refunded (no-show policy)');
     }
     if (['rejected'].includes(body.status) && b.membership_id) await c.query('UPDATE customer_memberships SET remaining_usage = remaining_usage + 1 WHERE id = $1 AND remaining_usage IS NOT NULL', [b.membership_id]);
-    const cu = (await c.query('SELECT user_id FROM customers WHERE id = $1', [b.customer_id])).rows[0];
+    const cu = (await c.query('SELECT user_id, full_name FROM customers WHERE id = $1', [b.customer_id])).rows[0];
+    if (body.status === 'checked_in') {
+      const pu = (await c.query('SELECT user_id FROM staff_profiles WHERE id = $1', [b.professional_id])).rows[0];
+      if (pu) await notify(c, b.tenant_id, { userId: pu.user_id, bookingId: id, event: 'customer_arrived', message: `${cu.full_name} has arrived and is waiting for you.` });
+    }
     const msg = { checked_in: 'You are checked in. Please be seated.', in_service: 'Your service has started.', completed: 'Thank you for visiting! You can now rate your visit.', no_show: 'You were marked as a no-show for your appointment.', rejected: 'Your booking request was declined.', confirmed: 'Your booking is confirmed.' }[body.status];
     await notify(c, b.tenant_id, { userId: cu.user_id, customerId: b.customer_id, bookingId: id, event: 'booking_' + body.status, message: msg });
     return { id, status: body.status, invoice_no: invoice };

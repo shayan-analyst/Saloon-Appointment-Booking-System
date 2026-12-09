@@ -156,7 +156,7 @@ r.get('/subscription', need('subscription.view'), async (req, res) => {
     return { tenant: { name: req.tenant.name, plan: req.tenant.plan_code, plan_name: req.tenant.plan_name, branch_limit: req.tenant.branch_limit, staff_per_branch_limit: req.tenant.staff_per_branch_limit, features: req.tenant.features }, usage: await usage(c), history: subs };
   }));
 });
-r.get('/plans', async (req, res) => res.json((await withPlatform((c) => c.query(`SELECT code, name, monthly_price_pkr, branch_limit, staff_per_branch_limit, features FROM saas_plans WHERE status = 'active' ORDER BY monthly_price_pkr`))).rows));
+r.get('/plans', async (req, res) => res.json((await withPlatform((c) => c.query(`SELECT code, name, monthly_price_pkr, branch_limit, staff_per_branch_limit, features FROM saas_plans WHERE status = 'active' AND COALESCE(features->>'custom','false') <> 'true' ORDER BY monthly_price_pkr`))).rows));
 r.post('/subscription/change', need('subscription.manage'), async (req, res) => {
   const b = z.object({ plan_code: z.enum(['free', 'standard', 'premium']), billing_cycle: z.enum(['monthly', 'yearly']).default('monthly') }).parse(req.body);
   res.json(await withPlatform(async (c) => {

@@ -18,6 +18,41 @@ r.get('/salons', async (_req, res) => {
        FROM tenants t JOIN saas_plans p ON p.id = t.plan_id WHERE t.status IN ('trial','active') ORDER BY t.name`))).rows);
 });
 
+// Login-page directory for demos: platform admin, then every salon with its people, grouped by role.
+// Lists only active accounts and never any password. Set DEMO_DIRECTORY=off to disable in a real deployment.
+r.get('/directory', async (_req, res) => {
+  if (process.env.DEMO_DIRECTORY === 'off') return res.json({ platform: [], salons: [] });
+  const rank = "ARRAY['owner','branch_manager','receptionist','service_professional','cleaner']";
+  res.json(await withPlatform(async (c) => {
+    const platform = (await c.query(`SELECT full_name AS name, email FROM users WHERE is_super_admin AND status = 'active' ORDER BY created_at`)).rows;
+    const rows = (await c.query(
+      `SELECT t.slug, t.name AS salon, t.city, p.name AS plan, t.created_at, u.full_name AS name, u.email, m.is_owner,
+              (SELECT r.code FROM user_role_assignments a JOIN roles r ON r.id = a.role_id WHERE a.user_id = u.id AND a.tenant_id = t.id
+                ORDER BY array_position(${rank}, r.code::text) NULLS LAST LIMIT 1) AS role_code,
+              sp.job_designation AS designation,
+              (SELECT string_agg(b.branch_code, ', ' ORDER BY b.branch_code) FROM staff_branches sb JOIN branches b ON b.id = sb.branch_id WHERE sb.staff_id = sp.id) AS branches
+         FROM tenants t JOIN saas_plans p ON p.id = t.plan_id
+         JOIN tenant_memberships m ON m.tenant_id = t.id JOIN users u ON u.id = m.user_id AND u.status = 'active'
+         LEFT JOIN staff_profiles sp ON sp.tenant_id = t.id AND sp.user_id = u.id
+        WHERE t.status IN ('trial','active') AND (sp.id IS NULL OR sp.status = 'active')
+        ORDER BY p.monthly_price_pkr DESC, t.created_at, t.name, u.full_name`)).rows;
+    const cust = (await c.query(
+      `SELECT t.slug, x.full_name AS name, x.email FROM tenants t
+         CROSS JOIN LATERAL (SELECT cu.full_name, u.email FROM customers cu JOIN users u ON u.id = cu.user_id AND u.status = 'active'
+                              WHERE cu.tenant_id = t.id ORDER BY cu.created_at LIMIT 3) x
+        WHERE t.status IN ('trial','active')`)).rows;
+    const out = new Map();
+    for (const x of rows) {
+      if (!out.has(x.slug)) out.set(x.slug, { slug: x.slug, name: x.salon, city: x.city, plan: x.plan, owner: [], manager: [], reception: [], barber: [], cleaner: [], other: [], customer: [] });
+      const g = out.get(x.slug);
+      const key = x.is_owner ? 'owner' : { branch_manager: 'manager', receptionist: 'reception', service_professional: 'barber', cleaner: 'cleaner' }[x.role_code] || 'other';
+      g[key].push({ name: x.name, email: x.email, branches: x.branches, designation: x.designation });
+    }
+    for (const x of cust) out.get(x.slug)?.customer.push({ name: x.name, email: x.email });
+    return { platform, salons: [...out.values()] };
+  }));
+});
+
 r.use(loadTenant, needTenant);
 r.use((req, _res, next) => (['suspended', 'cancelled'].includes(req.tenant.status) ? next(notFound('Salon not found.')) : next()));
 

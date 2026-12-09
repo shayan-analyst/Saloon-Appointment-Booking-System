@@ -4,6 +4,7 @@ import { useAuth, go } from '../App.jsx';
 import { Shell, Notifications } from './Customer.jsx';
 import { BookingWizard } from './Public.jsx';
 import { ServicesPage, EmployeesPage, RolesPage, SchedulePage, AttendancePage, TasksPage } from './StaffOps.jsx';
+import { FrontDesk, MyDay, MyTasks } from './Roles.jsx';
 import { ReportsPage, ReviewsPage, BranchesPage, SubscriptionPage, AuditPage, MembershipsPage } from './StaffMore.jsx';
 import { Load, useLoad, pkr, fmtDT, fmtTime, fmtDate, Badge, Modal, Stat, Bars, PageHead, Field, useToast, Empty, addDays, todayStr } from '../ui.jsx';
 
@@ -15,9 +16,16 @@ export function StaffApp({ path }) {
   const branches = me.is_owner ? me.all_branches : (me.my_branches || []);
   const [branchId, setBranchId] = useState(branches.length === 1 ? branches[0].id : (me.is_owner ? '' : branches[0]?.id || ''));
   const bookingsView = can('booking.view') || can('booking.view.own');
-  const nav = [
+  const ownOnly = !can('booking.view') && can('booking.view.own');        // barber / stylist
+  const cleaner = !bookingsView && can('task.view.own');                  // cleaner
+  const desk = can('booking.view') && can('booking.status.update') && !can('report.view'); // receptionist
+  const personal = ownOnly || cleaner;
+  const nav = personal ? [['', [
+    ownOnly && ['/app/myday', 'My day'], ownOnly && ['/app/calendar', 'My calendar'], cleaner && ['/app/tasks', 'My tasks'],
+    can('attendance.own') && ['/app/attendance', 'Attendance'], ['/app/notifications', 'Notifications']].filter(Boolean)]] : [
     ['Operations', [
-      bookingsView && ['/app/dashboard', 'Dashboard'], bookingsView && ['/app/calendar', 'Calendar'], bookingsView && ['/app/bookings', 'Bookings'],
+      can('booking.status.update') && can('booking.view') && ['/app/frontdesk', 'Front desk'],
+      can('booking.view') && ['/app/dashboard', 'Dashboard'], bookingsView && ['/app/calendar', 'Calendar'], bookingsView && ['/app/bookings', 'Bookings'],
       (can('booking.create') || can('booking.walkin')) && ['/app/new', 'New booking / walk-in'],
       can('customer.view') && ['/app/customers', 'Customers'], (can('task.view.own') || can('task.manage')) && ['/app/tasks', 'Cleaning tasks'],
       (can('attendance.view') || can('attendance.own')) && ['/app/attendance', 'Attendance']].filter(Boolean)],
@@ -26,16 +34,18 @@ export function StaffApp({ path }) {
     ['Insights', [can('report.view') && ['/app/reports', 'Reports'], can('subscription.view') && ['/app/subscription', 'Plan & billing'], can('audit.view') && ['/app/audit', 'Audit log']].filter(Boolean)],
     ['', [['/app/notifications', 'Notifications']]],
   ].filter(([, i]) => i.length);
-  const home = bookingsView ? '/app/dashboard' : can('task.view.own') ? '/app/tasks' : '/app/notifications';
-  const p = path === '/app' ? home : path;
-  const pages = { '/app/dashboard': Dashboard, '/app/calendar': CalendarPage, '/app/bookings': BookingsPage, '/app/new': NewBooking, '/app/customers': CustomersPage, '/app/services': ServicesPage, '/app/employees': EmployeesPage, '/app/roles': RolesPage, '/app/schedule': SchedulePage,
-    '/app/attendance': AttendancePage, '/app/tasks': TasksPage, '/app/reports': ReportsPage, '/app/reviews': ReviewsPage, '/app/branches': BranchesPage, '/app/subscription': SubscriptionPage, '/app/audit': AuditPage, '/app/memberships': MembershipsPage, '/app/notifications': Notifications };
-  const Page = pages[p] || Dashboard;
+  const home = ownOnly ? '/app/myday' : cleaner ? '/app/tasks' : desk ? '/app/frontdesk' : can('booking.view') ? '/app/dashboard' : '/app/notifications';
+  const allowed = new Set(nav.flatMap(([, i]) => i.map(([x]) => x)));
+  const p0 = path === '/app' ? home : path;
+  const p = personal && !allowed.has(p0) ? home : p0;
+  const pages = { '/app/myday': MyDay, '/app/frontdesk': FrontDesk, '/app/dashboard': Dashboard, '/app/calendar': CalendarPage, '/app/bookings': BookingsPage, '/app/new': NewBooking, '/app/customers': CustomersPage, '/app/services': ServicesPage, '/app/employees': EmployeesPage, '/app/roles': RolesPage, '/app/schedule': SchedulePage,
+    '/app/attendance': AttendancePage, '/app/tasks': cleaner ? MyTasks : TasksPage, '/app/reports': ReportsPage, '/app/reviews': ReviewsPage, '/app/branches': BranchesPage, '/app/subscription': SubscriptionPage, '/app/audit': AuditPage, '/app/memberships': MembershipsPage, '/app/notifications': Notifications };
+  const Page = pages[p] || (personal ? (ownOnly ? MyDay : MyTasks) : desk ? FrontDesk : Dashboard);
   const role = me.is_owner ? 'Owner' : me.designation || 'Staff';
   return (
     <BranchCtx.Provider value={{ branchId, setBranchId, branches }}>
       <Shell nav={nav} path={p} sub={`${me.tenant.name} · ${role} · ${me.tenant.plan_name}`}>
-        {branches.length > 1 && <div className="row mb"><span className="small muted">Branch</span>
+        {branches.length > 1 && !personal && <div className="row mb"><span className="small muted">Branch</span>
           <select style={{ width: 'auto' }} value={branchId} onChange={(e) => setBranchId(e.target.value)}>{me.is_owner || can('report.view') ? <option value="">All branches</option> : null}{branches.map((b) => <option key={b.id} value={b.id}>{b.branch_code} · {b.name}</option>)}</select></div>}
         <Page key={p + branchId} />
       </Shell>
@@ -59,29 +69,31 @@ function Dashboard() {
 
 // ---------------- booking modal with status actions
 export function BookingModal({ id, onClose, changed }) {
-  const { can } = useAuth(); const toast = useToast(); const s = useLoad(() => api(`/bookings/${id}`), [id]);
+  const { can } = useAuth(); const toast = useToast(); const s = useLoad(() => api(`/bookings/${id}`), [id]); const deskRole = can('booking.view');
   const [pm, setPm] = useState('cash'); const [resch, setResch] = useState(false);
   const run = async (fn, msg) => { try { await fn(); toast(msg); s.reload(); changed?.(); } catch (e) { toast(e.message, true); } };
   const st = (status, extra = {}) => run(() => api(`/bookings/${id}/status`, { method: 'PATCH', body: { status, ...extra } }), 'Status updated');
   return (<Modal title="Booking" onClose={onClose} wide><Load s={s}>{(b) => (<>
-    <div className="row between wrap"><div><h2>{b.customer_name}</h2><div className="muted small">{b.customer_phone} · {b.branch_name}</div></div><Badge s={b.status} /></div>
+    <div className="row between wrap"><div><h2>{b.customer_name}</h2><div className="muted small">{b.customer_phone ? b.customer_phone + ' · ' : ''}{b.branch_name}</div></div><Badge s={b.status} /></div>
     <div className="grid g2 mt"><div><div className="small muted">When</div><b>{fmtDT(b.start_at)} – {fmtTime(b.end_at)}</b></div><div><div className="small muted">Professional</div><b>{b.professional_name}</b></div></div>
-    <div className="mt"><div className="small muted">Services</div>{b.items.map((i, k) => <div key={k} className="row between"><span>{i.name} <span className="small muted">{i.duration_snapshot} min</span></span><span>{pkr(i.price_snapshot)}</span></div>)}
-      {b.discount_pkr > 0 && <div className="row between muted"><span>Membership discount</span><span>- {pkr(b.discount_pkr)}</span></div>}
-      <div className="row between mt8"><b>Total</b><b>{pkr(b.total_pkr)}</b></div><div className="row between small"><span>Paid</span><span>{pkr(b.paid_pkr)}</span></div><div className="row between small"><span>Balance due</span><b>{pkr(b.balance_due_pkr)}</b></div></div>
+    <div className="mt"><div className="small muted">Services</div>{b.items.map((i, k) => <div key={k} className="row between"><span>{i.name} <span className="small muted">{i.duration_snapshot} min</span></span>{!b.masked && <span>{pkr(i.price_snapshot)}</span>}</div>)}
+      {b.notes && <div className="small muted mt8">Note: {b.notes}</div>}
+      {!b.masked && <>{b.discount_pkr > 0 && <div className="row between muted"><span>Membership discount</span><span>- {pkr(b.discount_pkr)}</span></div>}
+      <div className="row between mt8"><b>Total</b><b>{pkr(b.total_pkr)}</b></div><div className="row between small"><span>Paid</span><span>{pkr(b.paid_pkr)}</span></div><div className="row between small"><span>Balance due</span><b>{pkr(b.balance_due_pkr)}</b></div></>}</div>
     <div className="row wrap mt">
       {b.status === 'pending_payment' && can('payment.record') && <button className="btn sm brass" onClick={() => run(() => api(`/bookings/${id}/payments`, { method: 'POST', body: { amount_pkr: Math.round(b.total_pkr * (b.policy?.advance_percent || 0) / 100), method: 'cash', kind: 'advance' } }), 'Advance recorded')}>Record advance</button>}
-      {['requested', 'pending_payment'].includes(b.status) && can('booking.status.update') && <button className="btn sm" onClick={() => st('confirmed')}>Confirm</button>}
-      {b.status === 'confirmed' && can('booking.status.update') && <><button className="btn sm brass" onClick={() => st('checked_in')}>Check in</button><button className="btn sm ghost" onClick={() => st('no_show')}>No-show</button></>}
-      {b.status === 'checked_in' && can('booking.status.update') && <button className="btn sm brass" onClick={() => st('in_service')}>Start service</button>}
-      {b.status === 'in_service' && can('booking.status.update') && <>{b.balance_due_pkr > 0 && can('payment.record') && <select style={{ width: 'auto' }} value={pm} onChange={(e) => setPm(e.target.value)}>{['cash', 'card', 'bank_transfer', 'online_gateway'].map((m) => <option key={m} value={m}>{m.replace('_', ' ')}</option>)}</select>}<button className="btn sm brass" onClick={() => st('completed', b.balance_due_pkr > 0 && can('payment.record') ? { payment_method: pm } : {})}>Complete &amp; checkout</button></>}
+      {deskRole && ['requested', 'pending_payment'].includes(b.status) && can('booking.status.update') && <button className="btn sm" onClick={() => st('confirmed')}>Confirm</button>}
+      {b.status === 'confirmed' && deskRole && can('booking.status.update') && <><button className="btn sm brass" onClick={() => st('checked_in')}>Customer arrived</button><button className="btn sm ghost" onClick={() => st('no_show')}>No-show</button></>}
+      {b.status === 'checked_in' && can('booking.status.update') && <button className="btn sm brass" onClick={() => st('in_service')}>Start cutting</button>}
+      {b.status === 'in_service' && can('booking.status.update') && <>{b.balance_due_pkr > 0 && can('payment.record') && <select style={{ width: 'auto' }} value={pm} onChange={(e) => setPm(e.target.value)}>{['cash', 'card', 'bank_transfer', 'online_gateway'].map((m) => <option key={m} value={m}>{m.replace('_', ' ')}</option>)}</select>}<button className="btn sm brass" onClick={() => st('completed', b.balance_due_pkr > 0 && can('payment.record') ? { payment_method: pm } : {})}>{b.masked ? 'Complete service' : 'Complete & checkout'}</button></>}
+      {b.status === 'completed' && b.balance_due_pkr > 0 && can('payment.record') && <><select style={{ width: 'auto' }} value={pm} onChange={(e) => setPm(e.target.value)}>{['cash', 'card', 'bank_transfer', 'online_gateway'].map((m) => <option key={m} value={m}>{m.replace('_', ' ')}</option>)}</select><button className="btn sm brass" onClick={() => run(() => api(`/bookings/${id}/payments`, { method: 'POST', body: { amount_pkr: b.balance_due_pkr, method: pm, kind: 'balance' } }), 'Payment recorded')}>Collect {pkr(b.balance_due_pkr)}</button></>}
       {['pending_payment', 'confirmed', 'checked_in'].includes(b.status) && can('booking.reschedule') && <button className="btn sm ghost" onClick={() => setResch(true)}>Reschedule</button>}
       {['pending_payment', 'confirmed', 'checked_in'].includes(b.status) && can('booking.cancel') && <button className="btn sm danger" onClick={() => run(() => api(`/bookings/${id}/cancel`, { method: 'POST', body: { reason: 'Cancelled by staff' } }), 'Booking cancelled')}>Cancel</button>}
       {b.invoice && <Badge s="ok">{b.invoice.invoice_no}</Badge>}
     </div>
     {resch && <Resched b={b} done={() => { setResch(false); s.reload(); changed?.(); }} />}
-    <div className="grid g2 mt"><div><h3 className="mb">History</h3>{b.history.map((h, i) => <div key={i} className="small" style={{ padding: '3px 0' }}><Badge s={h.to_status} /> <span className="muted">{fmtDT(h.changed_at)} {h.changed_by ? '· ' + h.changed_by : ''}</span>{h.note && <div className="muted">{h.note}</div>}</div>)}</div>
-      <div><h3 className="mb">Payments</h3>{b.payments.length ? b.payments.map((p) => <div key={p.id} className="row between small" style={{ padding: '3px 0' }}><span>{p.kind} · {p.method.replace('_', ' ')} <Badge s={p.status} /></span><span>{pkr(p.amount_pkr)}</span></div>) : <div className="muted small">No payments yet.</div>}</div></div></>)}</Load></Modal>);
+    {deskRole && <div className="grid g2 mt"><div><h3 className="mb">History</h3>{b.history.map((h, i) => <div key={i} className="small" style={{ padding: '3px 0' }}><Badge s={h.to_status} /> <span className="muted">{fmtDT(h.changed_at)} {h.changed_by ? '· ' + h.changed_by : ''}</span>{h.note && <div className="muted">{h.note}</div>}</div>)}</div>
+      <div><h3 className="mb">Payments</h3>{b.payments.length ? b.payments.map((p) => <div key={p.id} className="row between small" style={{ padding: '3px 0' }}><span>{p.kind} · {p.method.replace('_', ' ')} <Badge s={p.status} /></span><span>{pkr(p.amount_pkr)}</span></div>) : <div className="muted small">No payments yet.</div>}</div></div>}</>)}</Load></Modal>);
 }
 function Resched({ b, done }) {
   const toast = useToast(); const [date, setDate] = useState(todayStr());

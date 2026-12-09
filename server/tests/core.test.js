@@ -291,3 +291,89 @@ describe('reports, attendance, super admin', () => {
     expect((await normal.get('/api/admin/stats')).status).toBe(403);
   });
 });
+
+describe('role-specific views, arrival flow, platform dashboard', () => {
+  let bookingId; let barberEmail; let proId;
+  test('receptionist books, barber sees no phone or money, only the desk can check in', async () => {
+    const rec = await as('reception.xyp02@xypexstudio.com');
+    const me = (await rec.get('/api/auth/me')).body; const br = me.my_branches[0].id;
+    const own_ = await as('owner@xypexstudio.com');
+    const er = await own_.get(`/api/employees?branch_id=${br}&status=active`); if (!Array.isArray(er.body)) throw new Error(er.status + JSON.stringify(er.body));
+    const emps = er.body.filter((e) => e.job_designation === 'Barber');
+    let made;
+    for (const e of emps) {
+      const full = (await own_.get(`/api/employees/${e.id}`)).body; const sid = full.skills?.[0]?.service_id; if (!sid) continue;
+      for (let n = 3; n < 9 && !made; n++) {
+        const d = futureDate(n);
+        const a = (await api().get('/api/public/availability').set('X-Tenant', 'xypex-studio').query({ branch_id: br, service_ids: sid, date: d })).body;
+        const slot = a.slots.find((s) => s.professional_ids.includes(e.id));
+        if (!slot) continue;
+        const r = await rec.post('/api/bookings', { branch_id: br, service_ids: [sid], start: slot.start, professional_id: e.id, source: 'phone', customer: { full_name: 'Arrival Test', phone: '0300' + Math.floor(1000000 + Math.random() * 8999999) } });
+        if (r.status === 201) { made = r.body; proId = e.id; barberEmail = full.email; }
+      }
+      if (made) break;
+    }
+    expect(made).toBeTruthy(); bookingId = made.id;
+    const deskView = (await rec.get(`/api/bookings/${bookingId}`)).body;
+    expect(deskView.customer_phone).toBeTruthy(); expect(deskView.total_pkr).toBeGreaterThan(0);
+    const bar = await as(barberEmail);
+    const own = (await bar.get(`/api/bookings/${bookingId}`)).body;
+    expect(own.customer_phone).toBeNull(); expect(own.total_pkr).toBeUndefined(); expect(own.payments).toEqual([]); expect(own.items[0].price_snapshot).toBeUndefined();
+    const list = (await bar.get('/api/bookings?limit=50')).body;
+    expect(list.every((b) => b.customer_phone == null && b.total_pkr === undefined)).toBe(true);
+    expect((await bar.patch(`/api/bookings/${bookingId}/status`, { status: 'checked_in' })).status).toBe(403);
+    expect((await bar.get('/api/dashboard')).status).toBe(403);
+    expect((await bar.get('/api/customers')).status).toBe(403);
+  });
+  test('desk marks arrived, barber is notified and can start and complete', async () => {
+    const rec = await as('reception.xyp02@xypexstudio.com');
+    expect((await rec.patch(`/api/bookings/${bookingId}/status`, { status: 'checked_in' })).status).toBe(200);
+    const bar = await as(barberEmail);
+    const n = (await bar.get('/api/notifications')).body;
+    expect(n.rows.some((x) => x.event_type === 'customer_arrived' && x.booking_id === bookingId)).toBe(true);
+    expect((await bar.patch(`/api/bookings/${bookingId}/status`, { status: 'in_service' })).status).toBe(200);
+    expect((await bar.patch(`/api/bookings/${bookingId}/status`, { status: 'completed' })).status).toBe(200);
+    const after = (await rec.get(`/api/bookings/${bookingId}`)).body;
+    expect(after.status).toBe('completed'); expect(after.balance_due_pkr).toBeGreaterThan(0); // desk collects the payment
+    expect((await rec.post(`/api/bookings/${bookingId}/payments`, { amount_pkr: after.balance_due_pkr, method: 'cash' })).status).toBe(201);
+  });
+  test('cleaner only sees own tasks and no bookings', async () => {
+    const c = await as('cleaner.xyp01@xypexstudio.com');
+    const t = (await c.get('/api/tasks')).body; const mine = (await c.get('/api/auth/me')).body.staff_id;
+    expect(Array.isArray(t)).toBe(true); expect(t.every((x) => x.assigned_to === mine)).toBe(true);
+    expect((await c.get('/api/bookings')).status).toBe(403);
+  });
+  test('custom plan, onboarding a salon, owner login and staff creation, login directory', async () => {
+    const s = await as('superadmin@groomslots.com');
+    const plan = (await s.post('/api/admin/plans', { name: 'Custom Gold', monthly_price_pkr: 7500, branch_limit: 3, staff_per_branch_limit: 8, features: { custom_roles: 'tenant', export: true } })).body;
+    expect(plan.code).toBeTruthy();
+    const ownerEmail = `owner${Date.now()}@newsalon.test`;
+    const created = await s.post('/api/admin/tenants', { name: 'Fresh Cuts', slug: 'fresh-cuts', city: 'Lahore', plan_code: plan.code, owner: { full_name: 'Fresh Owner', email: ownerEmail, password: 'Fresh@12345' } });
+    expect(created.status).toBe(201);
+    const ownerLogin = await api().post('/api/auth/login').send({ email: ownerEmail, password: 'Fresh@12345' });
+    expect(ownerLogin.status).toBe(200); expect(ownerLogin.body.workspaces[0].slug).toBe('fresh-cuts');
+    const o = await as(ownerEmail, 'fresh-cuts').catch(() => null);
+    const tok = ownerLogin.body.token; const H = (r) => r.set('X-Tenant', 'fresh-cuts').set('Authorization', 'Bearer ' + tok);
+    const me = (await H(api().get('/api/auth/me'))).body;
+    expect(me.tenant.plan).toBe(plan.code); expect(me.my_branches.length + me.all_branches.length).toBeGreaterThan(0);
+    const br = me.all_branches[0].id;
+    const emp = await H(api().post('/api/employees')).send({ full_name: 'First Barber', email: `b${Date.now()}@newsalon.test`, job_designation: 'Barber', branch_ids: [br] });
+    expect(emp.status).toBe(201);
+    const dir = (await api().get('/api/public/directory')).body;
+    expect(dir.platform[0].email).toBe('superadmin@groomslots.com');
+    expect(dir.salons[0].slug).toBe('xypex-studio'); expect(dir.salons.map((x) => x.slug)).toContain('fresh-cuts');
+    const st = (await s.get('/api/admin/stats')).body;
+    expect(st.salons.length).toBe(4); expect(st.months.length).toBe(6); expect(st.salons[0].months.length).toBe(6);
+    const owner2 = (await api().get('/api/public/salons')).body; expect(owner2.length).toBe(4);
+    void o;
+  });
+});
+
+test('manager creates the daily cleaning checklist once; cleaner sees it', async () => {
+  const m = await as('manager.xyp01@xypexstudio.com'); const br = (await m.get('/api/auth/me')).body.my_branches[0].id;
+  const a = await m.post('/api/tasks/daily', { branch_id: br }); expect(a.status).toBe(201); expect(a.body.created).toBeGreaterThan(0);
+  expect((await m.post('/api/tasks/daily', { branch_id: br })).body.created).toBe(0);
+  const c = await as('cleaner.xyp01@xypexstudio.com'); const t = (await c.get('/api/tasks')).body;
+  expect(t.some((x) => /Sanitise/.test(x.title))).toBe(true);
+  expect((await c.post('/api/tasks/daily', { branch_id: br })).status).toBe(403);
+});

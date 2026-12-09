@@ -9,7 +9,7 @@ r.use(...tenantAuth);
 // ---------- dashboard (today, for one branch or all the caller may see)
 r.get('/dashboard', async (req, res) => {
   const a = req.access;
-  if (!a.isStaff && !a.isPlatform) throw forbidden();
+  if (!a.isPlatform && !(a.isStaff && a.can('booking.view'))) throw forbidden();
   const scope = a.isOwner || a.isPlatform ? null : (a.branches('booking.view') ?? []);
   const bid = req.query.branch_id ? uuid.parse(req.query.branch_id) : null;
   const today = todayLocal(); const from = toDate(today, '00:00'); const to = toDate(today, '23:59:59');
@@ -92,6 +92,23 @@ r.post('/tasks', need('task.manage'), async (req, res) => {
   const b = z.object({ branch_id: uuid, assigned_to: uuid, title: z.string().min(3).max(160), due_at: z.string().datetime({ offset: true }) }).parse(req.body);
   guardBranch(req, 'task.manage', b.branch_id);
   res.status(201).json((await req.db((c) => c.query('INSERT INTO cleaning_tasks(tenant_id, branch_id, assigned_to, title, due_at) VALUES ($1,$2,$3,$4,$5) RETURNING *', [req.tenant.id, b.branch_id, b.assigned_to, b.title, b.due_at]))).rows[0]);
+});
+// One click: today's standard cleaning checklist for every active cleaner of a branch (skips tasks that already exist)
+r.post('/tasks/daily', need('task.manage'), async (req, res) => {
+  const b = z.object({ branch_id: uuid }).parse(req.body);
+  guardBranch(req, 'task.manage', b.branch_id);
+  const today = todayLocal();
+  const list = [['Sanitise chairs and tools', '11:30'], ['Mop floors and wash basins', '15:00'], ['Restock towels and products', '18:00']];
+  res.status(201).json(await req.db(async (c) => {
+    const cl = (await c.query(`SELECT sp.id FROM staff_profiles sp JOIN staff_branches sb ON sb.staff_id = sp.id WHERE sb.branch_id = $1 AND sp.job_designation = 'Cleaner' AND sp.status = 'active'`, [b.branch_id])).rows;
+    if (!cl.length) throw bad('This branch has no active cleaner. Add one under Employees first.');
+    let created = 0;
+    for (const x of cl) for (const [title, at] of list) {
+      const r2 = await c.query(`INSERT INTO cleaning_tasks(tenant_id, branch_id, assigned_to, title, due_at) SELECT $1::uuid,$2::uuid,$3::uuid,$4::text,$5::timestamptz WHERE NOT EXISTS (SELECT 1 FROM cleaning_tasks WHERE assigned_to = $3::uuid AND title = $4::text AND due_at = $5::timestamptz)`, [req.tenant.id, b.branch_id, x.id, title, toDate(today, at)]);
+      created += r2.rowCount;
+    }
+    return { created, cleaners: cl.length };
+  }));
 });
 r.patch('/tasks/:id', async (req, res) => {
   const b = z.object({ status: z.enum(['open', 'done']) }).parse(req.body);

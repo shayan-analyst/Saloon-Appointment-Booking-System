@@ -33,3 +33,20 @@ label{display:block;font-size:13px;font-weight:700;margin-bottom:4px}input,selec
 .demo{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}.demo button{text-align:left;background:#ffffff10;border:1px solid #ffffff24;color:#fff;border-radius:10px;padding:8px 12px;cursor:pointer}.demo button:hover{background:#ffffff22}.demo small{display:block;color:#b9af9c}
 .empty{padding:32px;text-align:center;color:var(--muted)}.spin{padding:40px;text-align:center;color:var(--muted)}.star{color:var(--brass)}
 @media(max-width:860px){.shell{grid-template-columns:1fr}.side{position:static;height:auto}.main{padding:18px 14px}.login{grid-template-columns:1fr}.form2{grid-template-columns:1fr}.hero h1{font-size:34px}}
+/* role screens */
+.queue{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;align-items:start}.qcol{background:#f0e9db;border-radius:var(--r);padding:12px}.qh{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.qn{background:var(--ink);color:#fff;border-radius:999px;padding:0 9px;font-size:12px;font-weight:700}
+.qcard{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--brass);border-radius:10px;padding:12px;margin-bottom:10px;cursor:pointer}.qcard:hover{box-shadow:0 4px 14px #0002}.qcard.s-checked_in{border-left-color:var(--warn);background:#fff8e6}.qcard.s-in_service{border-left-color:var(--info)}.qcard.s-completed{border-left-color:var(--ok)}.qcard.s-confirmed{border-left-color:var(--brass)}
+.grid>.qcard{margin-bottom:0}.pulse{animation:pulse 1.6s ease-in-out infinite}@keyframes pulse{0%,100%{box-shadow:0 0 0 0 #b26a0055}50%{box-shadow:0 0 0 8px #b26a0000}}
+.alert{background:var(--warn-l);border:1px solid #e6c47a;color:#6d4300;border-radius:var(--r);padding:12px 16px}
+.task{display:flex;align-items:center;gap:12px;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--brass);border-radius:10px;padding:14px 16px;margin-bottom:10px}.task.done{opacity:.6;border-left-color:var(--ok)}.task.done b,.task.done div:first-child>div:first-child{text-decoration:line-through}
+.prog{height:10px;background:var(--line);border-radius:99px;margin-top:10px;overflow:hidden}.prog div{height:100%;background:var(--ok);transition:width .3s}
+.dot{margin-left:auto;background:var(--bad);color:#fff;border-radius:999px;font-size:11px;padding:0 7px;line-height:18px;font-weight:800}
+/* admin */
+.sbar{display:flex;align-items:center;gap:8px;font-size:12px}.sbar i{display:block;height:8px;background:var(--brass);border-radius:4px;min-width:2px}.sbar.rev i{background:var(--info)}
+.salon-card{display:grid;grid-template-columns:minmax(220px,1.1fr) 2fr;gap:18px}.mcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px}.mcell{background:#faf6ee;border:1px solid var(--line);border-radius:10px;padding:8px 10px}.mcell b{display:block;font:700 17px Fraunces,serif}
+.pill{display:inline-block;background:#faf6ee;border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12px;margin:2px 4px 2px 0;white-space:nowrap}
+/* login directory */
+.login{grid-template-columns:minmax(420px,1.15fr) 1fr}.login .l{padding:28px 32px;max-height:100vh;overflow:auto;gap:16px;justify-content:flex-start}.login .l h1{font-size:30px;margin-top:10px}
+.dir h4{margin:12px 0 4px;font:700 15px Fraunces,serif;color:#fff;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.dir h4 small{font:600 11px Manrope;color:#a99f8c;text-transform:uppercase;letter-spacing:.06em}
+.dir .grp{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:3px 0}.dir .gl{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:#8d846f;width:78px;flex:none}
+.dchip{background:#ffffff12;border:1px solid #ffffff26;color:#fff;border-radius:999px;padding:2px 10px;font-size:12px;cursor:pointer;white-space:nowrap}.dchip:hover{background:var(--brass);border-color:var(--brass)}.dchip small{color:#b9af9c;margin-left:4px;font-size:10px}.dchip:hover small{color:#fff}.dchip.sa{background:var(--brass);border-color:var(--brass)}

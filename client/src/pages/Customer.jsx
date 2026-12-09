@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { api, session, qs } from '../api';
 import { useAuth, go } from '../App.jsx';
 import { BookingWizard } from './Public.jsx';
@@ -6,11 +6,17 @@ import { Load, useLoad, pkr, fmtDT, fmtDate, fmtTime, Badge, Modal, Stars, Field
 
 export function Shell({ title, nav, path, children, sub }) {
   const { me, logout } = useAuth();
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    if (!me || me.is_super_admin) return undefined;
+    let on = true; const f = () => !document.hidden && api('/notifications').then((d) => on && setUnread(d.unread)).catch(() => {});
+    f(); const t = setInterval(f, 15000); return () => { on = false; clearInterval(t); };
+  }, [me]);
   return (
     <div className="shell">
       <aside className="side">
         <div className="brand">GroomSlots</div><div className="sub">{sub}</div>
-        {nav.map(([h, items]) => (<div key={h}>{h && <div className="navh">{h}</div>}{items.map(([p, l]) => <a key={p} href={'#' + p} className={'nav' + (path === p || (p !== '/app' && path.startsWith(p + '/')) ? ' on' : '')}>{l}</a>)}</div>))}
+        {nav.map(([h, items]) => (<div key={h}>{h && <div className="navh">{h}</div>}{items.map(([p, l]) => <a key={p} href={'#' + p} className={'nav' + (path === p || (p !== '/app' && path.startsWith(p + '/')) ? ' on' : '')}>{l}{p === '/app/notifications' && unread > 0 && path !== p && <span className="dot">{unread}</span>}</a>)}</div>))}
         <div className="navh">Account</div>
         <div className="small" style={{ padding: '0 12px 10px', color: '#cfc6b4' }}>{me?.user?.full_name}<br /><span style={{ color: '#8d846f' }}>{me?.user?.email}</span></div>
         <a className="nav" href="#/">Public site</a><a className="nav" href="#/login" onClick={(e) => { e.preventDefault(); logout(); }}>Log out</a>

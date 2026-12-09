@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { api, qs, session } from '../api';
 import { useAuth, go } from '../App.jsx';
 import { Load, useLoad, pkr, fmtDate, Stars, Badge, Field, useToast, addDays, todayStr, DAYS, hhmm } from '../ui.jsx';
@@ -79,39 +79,48 @@ export function SalonPage({ slug }) {
   );
 }
 
-// ---- login with one-click demo accounts (used for the live demo)
-const DEMOS = [
-  ['Super Admin', 'superadmin@groomslots.com', 'Platform'],
-  ['Owner · Xypex (Premium)', 'owner@xypexstudio.com', '4 branches'],
-  ['Branch Manager', 'manager.xyp01@xypexstudio.com', 'XYP-01 DHA'],
-  ['Receptionist', 'reception.xyp01@xypexstudio.com', 'XYP-01 DHA'],
-  ['Barber', 'barber1.xyp01@xypexstudio.com', 'Service professional'],
-  ['Cleaner', 'cleaner.xyp01@xypexstudio.com', 'Daily tasks'],
-  ['Customer', 'customer1@xypexstudio.com', 'Xypex customer'],
-  ['Owner · Glow (Standard)', 'owner@glowtheory.com', '2 branches'],
-  ['Owner · Evolve (Free)', 'owner@evolvesalon.com', '1 branch'],
-];
+// ---- login page: one-click accounts for the live demo, grouped salon by salon (read from the database, so new salons appear automatically)
+const DEMO_PW = '@12345678';
+const GROUPS = [['owner', 'Owner'], ['manager', 'Managers'], ['reception', 'Reception'], ['barber', 'Barbers'], ['cleaner', 'Cleaners'], ['other', 'Staff'], ['customer', 'Customers']];
+const first = (n) => n.split(' ').slice(0, 2).join(' ');
+function Directory({ pick }) {
+  const s = useLoad(() => api('/public/directory', { tenant: null, auth: false }), []);
+  return (<Load s={s}>{(d) => (<div className="dir">
+    {d.platform.length > 0 && <><h4>Application owner <small>Super Admin · all salons</small></h4><div className="grp">{d.platform.map((u) => <button key={u.email} className="dchip sa" title={u.email} onClick={() => pick(u.email)}>{u.name}</button>)}</div></>}
+    {d.salons.map((t) => (<div key={t.slug}><h4>{t.name} <small>{t.plan} · {t.city || 'Pakistan'}</small></h4>
+      {GROUPS.filter(([k]) => t[k]?.length).map(([k, label]) => (<div className="grp" key={k}><span className="gl">{label}</span>
+        {t[k].map((u) => <button key={u.email} className="dchip" title={u.email} onClick={() => pick(u.email)}>{first(u.name)}{u.branches && <small>{u.branches.split(', ').length > 1 ? 'all' : u.branches}</small>}</button>)}</div>))}</div>))}
+  </div>)}</Load>);
+}
 export function LoginPage({ redirect }) {
   const { login } = useAuth();
   const [f, setF] = useState({ email: '', password: '' });
-  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const pw = useRef(null);
   const submit = async (e, v = f) => {
     e?.preventDefault(); setBusy(true); setErr('');
-    try { const r = await login(v.email, v.password); go(redirect || '/app'); return r; } catch (x) { setErr(x.message); } finally { setBusy(false); }
+    try { const r = await login(v.email, v.password); go(redirect || '/app'); return r; } catch (x) { setErr(x.message); return null; } finally { setBusy(false); }
+  };
+  // Click an account: try the shared demo password once; if that is not its password, ask for it
+  const pick = async (email) => {
+    setF({ email, password: DEMO_PW }); setErr('');
+    let tried = {}; try { tried = JSON.parse(sessionStorage.getItem('gs_tried') || '{}'); } catch { /* ignore */ }
+    if (tried[email]) { setF({ email, password: '' }); setErr('Enter the password for this account.'); pw.current?.focus(); return; }
+    try { sessionStorage.setItem('gs_tried', JSON.stringify({ ...tried, [email]: 1 })); } catch { /* ignore */ }
+    const r = await submit(null, { email, password: DEMO_PW });
+    if (!r) { setF({ email, password: '' }); setErr('This account has its own password. Enter it below.'); pw.current?.focus(); }
   };
   return (
     <div className="login">
       <div className="l">
-        <div><a className="logo" style={{ color: '#fff' }} href="#/">Groom<b>Slots</b></a><h1 className="mt">Every chair, every slot, every branch.</h1>
-          <p style={{ color: '#cfc6b4', maxWidth: 420 }}>Multi-tenant salon booking and management. Choose a demo account to explore each role.</p></div>
-        <div><div className="small" style={{ color: '#a99f8c', marginBottom: 8 }}>DEMO ACCOUNTS · password @12345678</div>
-          <div className="demo">{DEMOS.map(([n, e, s]) => <button key={e} onClick={() => { setF({ email: e, password: '@12345678' }); submit(null, { email: e, password: '@12345678' }); }}>{n}<small>{s}</small></button>)}</div></div>
+        <div><a className="logo" style={{ color: '#fff' }} href="#/">Groom<b>Slots</b></a><h1>Every chair, every slot, every branch.</h1>
+          <div className="small" style={{ color: '#a99f8c', marginTop: 6 }}>Tap any person to sign in as them · demo password <b style={{ color: '#fff' }}>{DEMO_PW}</b></div></div>
+        <Directory pick={pick} />
       </div>
       <div className="r">
         <form onSubmit={submit} style={{ width: '100%', maxWidth: 380 }}>
           <h1 className="mb">Welcome back</h1>
           <Field label="Email"><input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
-          <Field label="Password"><input type="password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+          <Field label="Password"><input ref={pw} type="password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
           {err && <div className="small mb" style={{ color: 'var(--bad)' }}>{err}</div>}
           <button className="btn brass" style={{ width: '100%' }} disabled={busy}>{busy ? 'Signing in…' : 'Log in'}</button>
           <div className="small muted mt">New customer? Open a salon page and register while booking.</div>
