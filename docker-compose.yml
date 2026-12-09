@@ -1,11 +1,11 @@
-# Local development: PostgreSQL + API. Client service is added in Sprint 3.
+# Local development: PostgreSQL + API (database is rebuilt with demo data on every start).
 services:
   db:
     image: postgres:16
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: groomslot
+      POSTGRES_DB: groomslots
     ports: ["5432:5432"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 5s, retries: 10 }
@@ -13,10 +13,10 @@ services:
     build: ./server
     depends_on: { db: { condition: service_healthy } }
     environment:
-      DATABASE_URL: postgres://groomslot_app:groomslot_app@db:5432/groomslot
-      ADMIN_DATABASE_URL: postgres://postgres:postgres@db:5432/groomslot
+      DATABASE_URL: postgres://groomslot_app:groomslot_app@db:5432/groomslots
+      ADMIN_DATABASE_URL: postgres://postgres:postgres@db:5432/groomslots
       JWT_SECRET: dev-only-secret-change-me
     ports: ["4000:4000"]
-    command: sh -c "node src/db/migrate.js && node src/db/seed.js && node src/server.js"
+    command: sh -c "node src/db/setup.js --reset && node src/server.js"
 volumes:
   pgdata:
