@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, qs } from '../api';
 import { useAuth } from '../App.jsx';
 import { useBranch } from './StaffShell.jsx';
-import { Load, useLoad, pkr, fmtDT, fmtDate, fmtTime, Badge, Modal, Stat, PageHead, Field, useToast, Empty, Tabs, DAYS, hhmm, todayStr, addDays } from '../ui.jsx';
+import { Load, useLoad, pkr, fmtDT, fmtDate, fmtTime, Badge, Modal, Stat, PageHead, Field, useToast, Empty, Tabs, DAYS, hhmm, todayStr, addDays, useConfirm } from '../ui.jsx';
 
 const PRO = ['Barber', 'Hair Stylist', 'Spa Therapist'];
 const DESIG = [...PRO, 'Receptionist', 'Cleaner', 'Branch Manager', 'Other'];
@@ -116,13 +116,13 @@ function Shifts({ e, canEdit, done }) {
     {canEdit && <button className="btn brass mt" onClick={save}>Save shifts</button>}</div>);
 }
 function TimeOff({ e, done }) {
-  const { can } = useAuth(); const toast = useToast(); const [d, setD] = useState({ from: addDays(todayStr(), 3), to: addDays(todayStr(), 3), reason: 'Annual leave', kind: 'time_off' });
+  const { can } = useAuth(); const toast = useToast(); const confirm = useConfirm(); const [d, setD] = useState({ from: addDays(todayStr(), 3), to: addDays(todayStr(), 3), reason: 'Annual leave', kind: 'time_off' });
   const add = async (force) => {
     try {
       const body = { branch_id: e.branches[0].id, start_at: `${d.from}T00:00:00+05:00`, end_at: `${d.to}T23:59:00+05:00`, reason: d.reason, force };
       if (d.kind === 'block') await api(`/employees/${e.id}/overrides`, { method: 'POST', body: { ...body, kind: 'block' } }); else await api(`/employees/${e.id}/time-off`, { method: 'POST', body });
       toast('Saved'); done();
-    } catch (x) { if (x.body?.code === 'HAS_BOOKINGS' && window.confirm(x.message + '\n\nContinue anyway?')) add(true); else toast(x.message, true); }
+    } catch (x) { if (x.body?.code === 'HAS_BOOKINGS' && (await confirm(x.message + ' Continue anyway?', { title: 'Existing bookings', confirmLabel: 'Continue' }))) add(true); else toast(x.message, true); }
   };
   return (<div><h3 className="mb">Upcoming</h3>{[...e.time_off.map((t) => ({ ...t, k: 'Time off' })), ...e.overrides.map((o) => ({ ...o, k: o.kind === 'block' ? 'Blocked' : 'Extra hours', status: o.kind }))].length ? [...e.time_off.map((t) => ({ ...t, k: 'Time off' })), ...e.overrides.map((o) => ({ ...o, k: o.kind === 'block' ? 'Blocked' : 'Extra hours', status: o.kind }))].map((t) => <div key={t.id} className="row between small" style={{ padding: '4px 0' }}><span>{t.k}: {fmtDate(t.start_at)} – {fmtDate(t.end_at)} · {t.reason}</span><Badge s={t.status} /></div>) : <div className="muted small">Nothing scheduled.</div>}
     <h3 className="mt mb">{can('staff.schedule.manage') ? 'Add time off / block' : 'Request time off'}</h3>
@@ -134,8 +134,8 @@ function TimeOff({ e, done }) {
 
 // ================= roles & permissions
 export function RolesPage() {
-  const { me } = useAuth(); const toast = useToast(); const s = useLoad(() => api('/roles')); const perms = useLoad(() => api('/permissions')); const [edit, setEdit] = useState(null);
-  const del = async (r) => { if (!window.confirm(`Delete role ${r.name}?`)) return; try { await api(`/roles/${r.id}`, { method: 'DELETE' }); toast('Deleted'); s.reload(); } catch (e) { toast(e.message, true); } };
+  const { me } = useAuth(); const toast = useToast(); const confirm = useConfirm(); const s = useLoad(() => api('/roles')); const perms = useLoad(() => api('/permissions')); const [edit, setEdit] = useState(null);
+  const del = async (r) => { if (!(await confirm(`Delete the role “${r.name}”? People who have it will lose its permissions.`, { title: 'Delete role', confirmLabel: 'Delete', danger: true }))) return; try { await api(`/roles/${r.id}`, { method: 'DELETE' }); toast('Deleted'); s.reload(); } catch (e) { toast(e.message, true); } };
   return (<><PageHead title="Roles & permissions" sub={`Role templates plus custom roles (${me.tenant.features.custom_roles} custom role capability on the ${me.tenant.plan_name} plan)`}><button className="btn brass" onClick={() => setEdit({})}>Create custom role</button></PageHead>
     <Load s={s}>{(l) => <div className="grid g2">{l.map((r) => <div className="card" key={r.id}><div className="row between"><h3>{r.name}</h3><div className="row">{r.is_template ? <Badge s="info">template</Badge> : <Badge s="brass">custom</Badge>}<Badge>{r.scope}</Badge></div></div>
       <div className="small muted mt8">{r.users} user{r.users === 1 ? '' : 's'} · {r.permissions?.length || 0} permissions</div><div className="row wrap gap8 mt8" style={{ gap: 4 }}>{(r.permissions || []).map((p) => <span key={p} className="badge" style={{ fontSize: 11 }}>{p}</span>)}</div>
@@ -155,10 +155,10 @@ function RoleForm({ role, perms, onClose, done }) {
 
 // ================= shifts & time off overview
 export function SchedulePage() {
-  const { branchId, branches } = useBranch(); const toast = useToast(); const bid = branchId || branches[0]?.id; const [open, setOpen] = useState(null);
+  const { branchId, branches } = useBranch(); const toast = useToast(); const confirm = useConfirm(); const bid = branchId || branches[0]?.id; const [open, setOpen] = useState(null);
   const roster = useLoad(async () => { const l = (await api('/employees' + qs({ branch_id: bid, status: 'active' }))).filter((e) => PRO.includes(e.job_designation)); return Promise.all(l.map((e) => api(`/employees/${e.id}`))); }, [bid]);
   const off = useLoad(() => api('/time-off'));
-  const decide = async (t, status, force) => { try { await api(`/time-off/${t.id}`, { method: 'PATCH', body: { status, force } }); toast('Updated'); off.reload(); } catch (e) { if (e.body?.code === 'HAS_BOOKINGS' && window.confirm(e.message + ' Approve anyway?')) decide(t, status, true); else toast(e.message, true); } };
+  const decide = async (t, status, force) => { try { await api(`/time-off/${t.id}`, { method: 'PATCH', body: { status, force } }); toast('Updated'); off.reload(); } catch (e) { if (e.body?.code === 'HAS_BOOKINGS' && (await confirm(e.message + ' Approve anyway?', { title: 'Existing bookings', confirmLabel: 'Approve anyway' }))) decide(t, status, true); else toast(e.message, true); } };
   return (<><PageHead title="Shifts & time off" sub={branches.find((b) => b.id === bid)?.name} />
     <h2 className="mb">Weekly roster</h2><Load s={roster}>{(l) => <div className="card flat tscroll"><table><thead><tr><th>Professional</th>{DAYS.map((d) => <th key={d}>{d}</th>)}</tr></thead><tbody>{l.map((e) => <tr key={e.id} style={{ cursor: 'pointer' }} onClick={() => setOpen(e.id)}><td><b>{e.full_name}</b><div className="small muted">{e.job_designation}</div></td>{DAYS.map((_, d) => { const s = e.shifts.find((x) => x.branch_id === bid && x.weekday === d); return <td key={d} className="small">{s ? `${hhmm(s.start_time)}–${hhmm(s.end_time)}` : <span className="muted">off</span>}</td>; })}</tr>)}</tbody></table></div>}</Load>
     <h2 className="mt mb">Time-off requests</h2><Load s={off}>{(l) => l.length ? <div className="card flat tscroll"><table><thead><tr><th>Employee</th><th>Dates</th><th>Reason</th><th>Status</th><th /></tr></thead><tbody>{l.map((t) => <tr key={t.id}><td>{t.full_name}<div className="small muted">{t.job_designation}</div></td><td>{fmtDate(t.start_at)} – {fmtDate(t.end_at)}</td><td>{t.reason}</td><td><Badge s={t.status} /></td><td className="right">{t.status === 'pending' && <><button className="btn sm brass" onClick={() => decide(t, 'approved')}>Approve</button> <button className="btn sm ghost" onClick={() => decide(t, 'rejected')}>Reject</button></>}</td></tr>)}</tbody></table></div> : <div className="card"><Empty>No time-off requests.</Empty></div>}</Load>

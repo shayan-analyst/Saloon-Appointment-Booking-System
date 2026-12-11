@@ -15,10 +15,17 @@ export async function api(path, { method = 'GET', body, tenant, auth = true, raw
   const t = tenant === undefined ? session.tenant() : tenant;
   if (t) h['X-Tenant'] = t;
   if (auth && session.token()) h.Authorization = 'Bearer ' + session.token();
-  const res = await fetch(BASE + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+  let res;
+  try { res = await fetch(BASE + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw new ApiError('Cannot reach the server. Check your internet connection and try again.', 0, {}); }
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || 'Request failed', res.status, data);
+  if (res.status === 401 && auth && session.token() && !path.startsWith('/auth/login')) {
+    // Session expired or the account was disabled: sign out cleanly instead of leaving broken screens
+    session.clear(); try { localStorage.removeItem('gs_user'); } catch { /* ignore */ }
+    if (!location.hash.startsWith('#/login')) location.hash = '#/login?expired=1';
+    throw new ApiError('Your session has expired. Please log in again.', 401, data);
+  }
+  if (!res.ok) throw new ApiError(data.error || (res.status >= 500 ? 'Something went wrong on our side. Please try again.' : 'Request failed'), res.status, data);
   return data;
 }
 export const qs = (o) => { const p = new URLSearchParams(); Object.entries(o).forEach(([k, v]) => v != null && v !== '' && p.set(k, v)); const s = p.toString(); return s ? '?' + s : ''; };

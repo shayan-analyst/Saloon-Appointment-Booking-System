@@ -44,13 +44,15 @@ function AuthProvider({ children }) {
   return <AuthCtx.Provider value={{ user, me, booting, login, logout, can, reload: loadMe }}>{children}</AuthCtx.Provider>;
 }
 
+function Redirect({ to }) { useEffect(() => { go(to); }, [to]); return null; }
+
 function Router() {
   const { path, query } = useRoute();
   const { me, booting } = useAuth();
   if (booting) return <div className="spin">Loading…</div>;
-  if (path === '/login') return <LoginPage redirect={query.redirect} />;
+  if (path === '/login') return <LoginPage redirect={query.redirect} expired={query.expired} />;
   if (path.startsWith('/app')) {
-    if (!me) { go('/login?redirect=' + encodeURIComponent(path)); return null; }
+    if (!me) return <Redirect to={'/login?redirect=' + encodeURIComponent(path)} />;
     if (me.is_super_admin) return <AdminApp path={path} />;
     const isStaff = me.is_owner || me.staff_id || Object.keys(me.permissions || {}).length > 0;
     return isStaff && !me.customer_id ? <StaffApp path={path} /> : <CustomerApp path={path} />;

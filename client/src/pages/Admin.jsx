@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { Shell } from './Customer.jsx';
-import { Load, useLoad, pkr, fmtDT, fmtDate, Badge, Modal, Stat, PageHead, Field, useToast } from '../ui.jsx';
+import { Load, useLoad, pkr, fmtDT, fmtDate, Badge, Modal, Stat, PageHead, Field, useToast, useConfirm, auditText } from '../ui.jsx';
 
 export function AdminApp({ path }) {
   const nav = [['Platform', [['/app/overview', 'Dashboard'], ['/app/salons', 'Salons'], ['/app/plans', 'Subscription plans'], ['/app/audit', 'Platform audit']]]];
   const p = path === '/app' ? '/app/overview' : path;
   const Page = { '/app/overview': Overview, '/app/salons': Salons, '/app/plans': Plans, '/app/audit': Audit }[p] || Overview;
-  return <Shell nav={nav} path={p} sub="Application owner · Super Admin"><Page /></Shell>;
+  return <Shell nav={nav} path={p} sub="Application owner" roleLabel="Super Admin"><Page /></Shell>;
 }
 
 const mlabel = (m) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' });
@@ -56,11 +56,11 @@ function Overview() {
 
 // ---------------------------------------------------------------- salons
 function Salons() {
-  const toast = useToast(); const s = useLoad(() => api('/admin/tenants', { tenant: null })); const [open, setOpen] = useState(null); const [add, setAdd] = useState(false);
+  const toast = useToast(); const confirm = useConfirm(); const s = useLoad(() => api('/admin/tenants', { tenant: null })); const [open, setOpen] = useState(null); const [add, setAdd] = useState(false);
   const patch = async (id, body) => { try { await api(`/admin/tenants/${id}`, { method: 'PATCH', body, tenant: null }); toast('Updated'); s.reload(); return true; } catch (e) { toast(e.message, true); return false; } };
   return (<><PageHead title="Salons" sub="Onboard a salon, change its plan or suspend it"><button className="btn brass" onClick={() => setAdd(true)}>+ Onboard salon</button></PageHead>
     <Load s={s}>{(l) => <div className="card flat tscroll"><table><thead><tr><th>Salon</th><th>Owner</th><th>Plan</th><th>Branches</th><th>Staff</th><th>Customers</th><th>Bookings 30d</th><th>Status</th><th /></tr></thead><tbody>{l.map((t) => <tr key={t.id}><td><b>{t.name}</b><div className="small muted">{t.slug} · {t.city}</div></td><td>{t.owner}<div className="small muted">{t.owner_email}</div></td><td><Badge s="brass">{t.plan}</Badge></td><td>{t.branches}/{t.branch_limit}</td><td>{t.staff}</td><td>{t.customers}</td><td>{t.bookings_30d}</td><td><Badge s={t.status} /></td>
-      <td className="right"><button className="btn sm ghost" onClick={() => setOpen(t.id)}>Open</button> {t.status === 'suspended' ? <button className="btn sm brass" onClick={() => patch(t.id, { status: 'active' })}>Reactivate</button> : <button className="btn sm danger" onClick={() => window.confirm(`Suspend ${t.name}? Its users will be blocked.`) && patch(t.id, { status: 'suspended' })}>Suspend</button>}</td></tr>)}</tbody></table></div>}</Load>
+      <td className="right"><button className="btn sm ghost" onClick={() => setOpen(t.id)}>Open</button> {t.status === 'suspended' ? <button className="btn sm brass" onClick={() => patch(t.id, { status: 'active' })}>Reactivate</button> : <button className="btn sm danger" onClick={async () => (await confirm(`Suspend ${t.name}? Everyone who works there, and its customers, will be blocked until you reactivate it.`, { title: 'Suspend salon', confirmLabel: 'Suspend', danger: true })) && patch(t.id, { status: 'suspended' })}>Suspend</button>}</td></tr>)}</tbody></table></div>}</Load>
     {open && <TenantModal id={open} onClose={() => setOpen(null)} changed={s.reload} />}{add && <Onboard onClose={() => setAdd(false)} done={() => { setAdd(false); s.reload(); }} />}</>);
 }
 function TenantModal({ id, onClose, changed }) {
@@ -118,5 +118,5 @@ function CustomPlan({ onClose, done }) {
 
 function Audit() {
   const s = useLoad(() => api('/admin/audit', { tenant: null }));
-  return (<><PageHead title="Platform audit" /><Load s={s}>{(l) => <div className="card flat tscroll"><table><thead><tr><th>When</th><th>Salon</th><th>Who</th><th>Action</th></tr></thead><tbody>{l.map((r) => <tr key={r.id}><td className="small">{fmtDT(r.created_at)}</td><td>{r.salon || '–'}</td><td>{r.actor || 'system'}</td><td><Badge s="brass">{r.action}</Badge></td></tr>)}</tbody></table></div>}</Load></>);
+  return (<><PageHead title="Platform audit" /><Load s={s}>{(l) => <div className="card flat tscroll"><table><thead><tr><th>When</th><th>Salon</th><th>Who</th><th>Action</th></tr></thead><tbody>{l.map((r) => <tr key={r.id}><td className="small">{fmtDT(r.created_at)}</td><td>{r.salon || '–'}</td><td>{r.actor || 'system'}</td><td>{auditText(r)} <Badge s="brass">{r.action}</Badge></td></tr>)}</tbody></table></div>}</Load></>);
 }

@@ -39,7 +39,7 @@ r.get('/directory', async (_req, res) => {
     const cust = (await c.query(
       `SELECT t.slug, x.full_name AS name, x.email FROM tenants t
          CROSS JOIN LATERAL (SELECT cu.full_name, u.email FROM customers cu JOIN users u ON u.id = cu.user_id AND u.status = 'active'
-                              WHERE cu.tenant_id = t.id ORDER BY cu.created_at LIMIT 3) x
+                              WHERE cu.tenant_id = t.id ORDER BY cu.created_at, u.email LIMIT 3) x
         WHERE t.status IN ('trial','active')`)).rows;
     const out = new Map();
     for (const x of rows) {

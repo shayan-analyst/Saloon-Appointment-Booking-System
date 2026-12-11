@@ -44,9 +44,8 @@ export function StaffApp({ path }) {
   const role = me.is_owner ? 'Owner' : me.designation || 'Staff';
   return (
     <BranchCtx.Provider value={{ branchId, setBranchId, branches }}>
-      <Shell nav={nav} path={p} sub={`${me.tenant.name} · ${role} · ${me.tenant.plan_name}`}>
-        {branches.length > 1 && !personal && <div className="row mb"><span className="small muted">Branch</span>
-          <select style={{ width: 'auto' }} value={branchId} onChange={(e) => setBranchId(e.target.value)}>{me.is_owner || can('report.view') ? <option value="">All branches</option> : null}{branches.map((b) => <option key={b.id} value={b.id}>{b.branch_code} · {b.name}</option>)}</select></div>}
+      <Shell nav={nav} path={p} sub={`${me.tenant.name} · ${me.tenant.plan_name}`} roleLabel={role}
+        extra={branches.length > 1 && !personal ? <select aria-label="Branch" value={branchId} onChange={(e) => setBranchId(e.target.value)}>{me.is_owner || can('report.view') ? <option value="">All branches</option> : null}{branches.map((b) => <option key={b.id} value={b.id}>{b.branch_code} · {b.name}</option>)}</select> : null}>
         <Page key={p + branchId} />
       </Shell>
     </BranchCtx.Provider>

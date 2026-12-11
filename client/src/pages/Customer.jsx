@@ -2,26 +2,45 @@ import { useState, useEffect } from 'react';
 import { api, session, qs } from '../api';
 import { useAuth, go } from '../App.jsx';
 import { BookingWizard } from './Public.jsx';
-import { Load, useLoad, pkr, fmtDT, fmtDate, fmtTime, Badge, Modal, Stars, Field, useToast, Empty, PageHead, addDays, todayStr } from '../ui.jsx';
+import { Load, useLoad, pkr, fmtDT, fmtDate, fmtTime, Badge, Modal, Stars, Field, useToast, Empty, PageHead, addDays, todayStr, Icon, Avatar } from '../ui.jsx';
 
-export function Shell({ title, nav, path, children, sub }) {
+const NAV_ICON = { myday: 'home', frontdesk: 'inbox', dashboard: 'grid', calendar: 'calendar', bookings: 'list', new: 'plus', book: 'plus', customers: 'users', tasks: 'task', attendance: 'clock', services: 'scissors', memberships: 'gift', reviews: 'star',
+  branches: 'building', employees: 'user', roles: 'shield', schedule: 'calendar', reports: 'chart', subscription: 'card', audit: 'scroll', notifications: 'bell', overview: 'grid', salons: 'building', plans: 'layers' };
+
+export function Shell({ nav, path, children, sub, extra, roleLabel }) {
   const { me, logout } = useAuth();
-  const [unread, setUnread] = useState(0);
+  const [unread, setUnread] = useState(0); const [open, setOpen] = useState(false); const [menu, setMenu] = useState(false);
   useEffect(() => {
     if (!me || me.is_super_admin) return undefined;
     let on = true; const f = () => !document.hidden && api('/notifications').then((d) => on && setUnread(d.unread)).catch(() => {});
     f(); const t = setInterval(f, 15000); return () => { on = false; clearInterval(t); };
   }, [me]);
+  useEffect(() => { setOpen(false); setMenu(false); }, [path]);
+  const name = me?.user?.full_name || ''; const salon = me?.tenant?.name;
   return (
     <div className="shell">
-      <aside className="side">
-        <div className="brand">GroomSlots</div><div className="sub">{sub}</div>
-        {nav.map(([h, items]) => (<div key={h}>{h && <div className="navh">{h}</div>}{items.map(([p, l]) => <a key={p} href={'#' + p} className={'nav' + (path === p || (p !== '/app' && path.startsWith(p + '/')) ? ' on' : '')}>{l}{p === '/app/notifications' && unread > 0 && path !== p && <span className="dot">{unread}</span>}</a>)}</div>))}
-        <div className="navh">Account</div>
-        <div className="small" style={{ padding: '0 12px 10px', color: '#cfc6b4' }}>{me?.user?.full_name}<br /><span style={{ color: '#8d846f' }}>{me?.user?.email}</span></div>
-        <a className="nav" href="#/">Public site</a><a className="nav" href="#/login" onClick={(e) => { e.preventDefault(); logout(); }}>Log out</a>
+      <div className={'scrim' + (open ? ' open' : '')} onClick={() => setOpen(false)} />
+      <aside className={'side' + (open ? ' open' : '')} aria-label="Main navigation">
+        <div className="brandrow"><span className="mark">G</span><div><div className="brand">Groom<b>Slots</b></div><div className="sub">{sub}</div></div></div>
+        {nav.map(([h, items], i) => (<div key={h || i}>{h && <div className="navh">{h}</div>}{items.map(([p, l]) => (
+          <a key={p} href={'#' + p} className={'nav' + (path === p || (p !== '/app' && path.startsWith(p + '/')) ? ' on' : '')} aria-current={path === p ? 'page' : undefined}><Icon n={NAV_ICON[p.split('/').pop()]} />{l}{p === '/app/notifications' && unread > 0 && path !== p && <span className="dot">{unread}</span>}</a>))}</div>))}
+        <div className="sidefoot"><div className="usercard"><Avatar name={name} /><div style={{ minWidth: 0 }}><div className="n">{name}</div><div className="e">{roleLabel || me?.user?.email}</div></div></div></div>
       </aside>
-      <main className="main">{children}</main>
+      <div className="content">
+        <header className="topbar">
+          <button className="iconbtn burger" onClick={() => setOpen(true)} aria-label="Open menu"><Icon n="menu" size={20} /></button>
+          <div className="where">{salon ? <><Icon n="building" size={16} /><span>{salon}</span></> : <span>Platform</span>}</div>{extra}
+          <div className="sp" />
+          <a className="iconbtn pubicon" href="#/" title="Public site" aria-label="Public site"><Icon n="globe" /></a>
+          {!me?.is_super_admin && <a className="iconbtn" href="#/app/notifications" title="Notifications" aria-label="Notifications"><Icon n="bell" />{unread > 0 && <span className="dot" style={{ position: 'absolute', top: 1, right: 0, margin: 0 }}>{unread}</span>}</a>}
+          <div style={{ position: 'relative' }}>
+            <button className="iconbtn" style={{ width: 'auto', padding: '0 4px' }} onClick={() => setMenu(!menu)} aria-label="Account menu" aria-expanded={menu}><Avatar name={name} size={30} /></button>
+            {menu && <div className="menu"><div className="who"><b>{name}</b><div className="small muted">{me?.user?.email}</div></div>
+              <a href="#/"><Icon n="globe" /> Public site</a><button onClick={logout}><Icon n="logout" /> Log out</button></div>}
+          </div>
+        </header>
+        <main className="main">{children}</main>
+      </div>
     </div>
   );
 }
@@ -34,7 +53,7 @@ export function CustomerApp({ path }) {
   else if (path === '/app/memberships') page = <Memberships />;
   else if (path === '/app/notifications') page = <Notifications />;
   else page = <MyBookings />;
-  return <Shell nav={nav} path={path === '/app' ? '/app/bookings' : path} sub={me.tenant.name}>{page}</Shell>;
+  return <Shell nav={nav} path={path === '/app' ? '/app/bookings' : path} sub="Customer account" roleLabel={me.tenant.name}>{page}</Shell>;
 }
 
 function MyBookings() {
@@ -88,5 +107,5 @@ function Memberships() {
 export function Notifications() {
   const s = useLoad(() => api('/notifications'));
   return (<><PageHead title="Notifications"><button className="btn ghost sm" onClick={async () => { await api('/notifications/read', { method: 'POST' }); s.reload(); }}>Mark all read</button></PageHead>
-    <Load s={s}>{(d) => d.rows.length ? <div className="card flat">{d.rows.map((n) => <div key={n.id} className="row between" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', background: n.status === 'read' ? 'transparent' : 'var(--brass-l)' }}><span>{n.message}</span><span className="small muted">{fmtDT(n.created_at)}</span></div>)}</div> : <div className="card"><Empty>No notifications yet.</Empty></div>}</Load></>);
+    <Load s={s}>{(d) => d.rows.length ? <div className="card flat">{d.rows.map((n) => <div key={n.id} className="row between" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', background: n.status === 'read' ? 'transparent' : 'var(--brand-l)' }}><span>{n.message}</span><span className="small muted">{fmtDT(n.created_at)}</span></div>)}</div> : <div className="card"><Empty>No notifications yet.</Empty></div>}</Load></>);
 }

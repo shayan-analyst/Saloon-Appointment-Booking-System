@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, qs, session } from '../api';
 import { useAuth } from '../App.jsx';
 import { useBranch } from './StaffShell.jsx';
-import { Load, useLoad, pkr, fmtDT, fmtDate, Badge, Modal, Stat, Bars, PageHead, Field, useToast, Empty, Stars, DAYS, hhmm, todayStr, addDays } from '../ui.jsx';
+import { Load, useLoad, pkr, fmtDT, fmtDate, Badge, Modal, Stat, Bars, PageHead, Field, useToast, Empty, Stars, DAYS, hhmm, todayStr, addDays, useConfirm, auditText } from '../ui.jsx';
 
 // ================= reports
 export function ReportsPage() {
@@ -71,8 +71,8 @@ function NewBranch({ onClose, done }) {
 
 // ================= subscription
 export function SubscriptionPage() {
-  const { can, reload } = useAuth(); const toast = useToast(); const s = useLoad(() => api('/subscription')); const plans = useLoad(() => api('/plans'));
-  const change = async (code) => { if (!window.confirm(`Switch to the ${code} plan? (demo payment)`)) return; try { await api('/subscription/change', { method: 'POST', body: { plan_code: code } }); toast('Plan changed'); s.reload(); reload(); } catch (e) { toast(e.message, true); } };
+  const { can, reload } = useAuth(); const toast = useToast(); const confirm = useConfirm(); const s = useLoad(() => api('/subscription')); const plans = useLoad(() => api('/plans'));
+  const change = async (code) => { if (!(await confirm(`Switch to the ${code} plan? This uses the demo payment gateway.`, { title: 'Change plan', confirmLabel: 'Switch plan' }))) return; try { await api('/subscription/change', { method: 'POST', body: { plan_code: code } }); toast('Plan changed'); s.reload(); reload(); } catch (e) { toast(e.message, true); } };
   return (<><PageHead title="Plan & billing" /><Load s={s}>{(d) => (<>
     <div className="card mb row between wrap"><div><div className="small muted">Current plan</div><h2>{d.tenant.plan_name}</h2><div className="small muted">{d.tenant.branch_limit} branch limit · {d.tenant.staff_per_branch_limit} staff per branch</div></div>
       <div><div className="small muted mb">Seats used per branch</div>{d.usage.per_branch.map((b) => <div key={b.id} className="row gap8 small" style={{ marginBottom: 4 }}><span style={{ width: 80 }}>{b.branch_code}</span><div style={{ width: 140, height: 8, background: 'var(--line)', borderRadius: 4 }}><div style={{ width: Math.min(100, 100 * b.staff / d.tenant.staff_per_branch_limit) + '%', height: 8, borderRadius: 4, background: b.staff >= d.tenant.staff_per_branch_limit ? 'var(--bad)' : 'var(--brass)' }} /></div><span>{b.staff}/{d.tenant.staff_per_branch_limit}</span></div>)}</div></div>
@@ -85,7 +85,7 @@ export function SubscriptionPage() {
 // ================= audit
 export function AuditPage() {
   const s = useLoad(() => api('/audit?limit=150'));
-  return (<><PageHead title="Audit log" /><Load s={s}>{(d) => (<><div className="small muted mb">Visibility on your plan: <b>{d.level}</b></div><div className="card flat tscroll"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead><tbody>{d.rows.map((r) => <tr key={r.id}><td className="small">{fmtDT(r.created_at)}</td><td>{r.actor || 'system'}</td><td><Badge s="brass">{r.action}</Badge></td><td className="small">{r.target_type}</td><td className="small muted">{JSON.stringify(r.metadata).slice(0, 90)}</td></tr>)}</tbody></table></div></>)}</Load></>);
+  return (<><PageHead title="Audit log" /><Load s={s}>{(d) => (<><div className="small muted mb">Visibility on your plan: <b>{d.level}</b></div><div className="card flat tscroll"><table><thead><tr><th>When</th><th>Who</th><th>What happened</th><th>Type</th></tr></thead><tbody>{d.rows.map((r) => <tr key={r.id}><td className="small">{fmtDT(r.created_at)}</td><td>{r.actor || 'system'}</td><td>{auditText(r)}</td><td><Badge s="brass">{String(r.action).split('.')[0]}</Badge></td></tr>)}</tbody></table></div></>)}</Load></>);
 }
 
 // ================= membership packages
