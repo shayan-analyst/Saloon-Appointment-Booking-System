@@ -26,12 +26,12 @@ export function Landing() {
     <div className="pub">
       <PublicNav />
       <div className="hero">
-        <div><span className="badge b-brass">Men’s grooming, made simple</span>
+        <div><span className="eyebrow">Barbers · Stylists · Spa</span>
           <h1 style={{ marginTop: 14 }}>Book a barber, stylist or spa slot in <span className="accent">under a minute.</span></h1>
           <p>Pick a salon, choose your services and professional, and see only the times that are genuinely free. No calls, no waiting.</p>
           <div className="row wrap"><a className="btn brass lg" href="#salons" onClick={(e) => { e.preventDefault(); document.getElementById('salons')?.scrollIntoView({ behavior: 'smooth' }); }}>Find a salon <Icon n="arrow" size={16} /></a><a className="btn ghost lg" href="#/login">Salon owner? Log in</a></div></div>
         <div className="herocard" aria-hidden="true"><div className="row"><Icon n="calendar" size={20} /><b style={{ color: '#fff' }}>Choose a time that suits you</b></div>
-          <div style={{ color: '#a7d9d3', fontSize: 13, marginTop: 4 }}>Haircut + Beard trim · 55 min · with any available barber</div>
+          <div style={{ color: '#e8c98f', fontSize: 13, marginTop: 4 }}>Haircut + Beard trim · 55 min · with any available barber</div>
           <div className="slotrow">{['10:00', '10:30', '11:15', '12:00', '14:30', '15:15', '16:00', '17:45'].map((t, i) => <span key={t} className={i === 2 ? 'on' : ''}>{t}</span>)}</div>
           <div className="row between" style={{ marginTop: 18, borderTop: '1px solid #ffffff2b', paddingTop: 14 }}><span>Confirmed instantly</span><Icon n="check" size={18} /></div></div>
       </div>
