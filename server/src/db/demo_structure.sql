@@ -3,7 +3,7 @@ SELECT setseed(0.37);
 DO $demo$
 DECLARE
   pw text := crypt('@12345678', gen_salt('bf', 8));
-  fn text[] := ARRAY['Ahsan','Danish','Faisal','Bilal','Hamza','Imran','Kamran','Usman','Hassan','Zain','Talha','Saad','Owais','Junaid','Rehan','Shahzaib','Waqas','Adnan','Fahad','Haris','Salman','Naveed','Arslan','Moiz','Taimoor','Yasir','Zeeshan','Asad','Raza','Sheraz','Ayesha','Hina','Maria','Sana','Fatima','Zara','Noor','Iqra','Mehwish','Sidra'];
+  fn text[] := ARRAY['Ahsan','Danish','Faisal','Bilal','Hamza','Imran','Kamran','Usman','Hassan','Zain','Talha','Saad','Owais','Junaid','Rehan','Shahzaib','Waqas','Adnan','Fahad','Haris','Salman','Naveed','Arslan','Moiz','Taimoor','Yasir','Zeeshan','Asad','Raza','Sheraz','Ayaan','Hammad','Mubashir','Sami','Farhan','Zubair','Nabeel','Irfan','Mudassir','Shoaib'];
   ln text[] := ARRAY['Raza','Iqbal','Khan','Ahmed','Sheikh','Qureshi','Butt','Malik','Ansari','Siddiqui','Memon','Chaudhry','Hussain','Baig','Farooqui','Mirza','Shah','Abbasi','Rizvi','Zaidi','Lodhi','Javed','Aslam','Tariq'];
   t record; b record; s record; i int; k int; v_plan uuid; v_tid uuid; v_bid uuid; v_uid uuid; v_sid uuid; v_cat uuid; v_role uuid; v_name text; v_dom text; v_idx int := 0; n int;
   v_designation text; v_code text; v_email text; v_roleCode text;
@@ -24,7 +24,7 @@ BEGIN
     v_idx := v_idx + 1;
 
     -- owner
-    INSERT INTO users(email,password_hash,full_name,phone) VALUES ('owner@'||t.dom,pw, CASE t.slug WHEN 'xypex-studio' THEN 'Muhammad Shayan' WHEN 'glow-theory' THEN 'Areeba Nadeem' ELSE 'Kashif Mehmood' END, '0300-100'||lpad(v_idx::text,4,'0')) RETURNING id INTO v_uid;
+    INSERT INTO users(email,password_hash,full_name,phone) VALUES ('owner@'||t.dom,pw, CASE t.slug WHEN 'xypex-studio' THEN 'Muhammad Shayan' WHEN 'glow-theory' THEN 'Arham Nadeem' ELSE 'Kashif Mehmood' END, '0300-100'||lpad(v_idx::text,4,'0')) RETURNING id INTO v_uid;
     INSERT INTO tenant_memberships(tenant_id,user_id,is_owner) VALUES (v_tid,v_uid,true);
     INSERT INTO user_role_assignments(tenant_id,user_id,role_id,branch_id) SELECT v_tid,v_uid,id,NULL FROM roles WHERE code='owner' AND tenant_id IS NULL;
 
